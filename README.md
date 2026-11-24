@@ -1,17 +1,53 @@
-# Erabous_Kernel
+<div align="center">
 
-A tuned, stability-focused Linux kernel for Qualcomm Snapdragon 720G (`miatoll` / `SM7125`) devices — engineered around real telemetry to maximize sustained responsiveness, true multitasking memory retention, cool thermals, deep-sleep efficiency, and fast charging without placebo tweaks.
+# ⚡ Erabous Kernel
 
-<!-- RELEASE_BADGE_START -->[![Latest Release](https://img.shields.io/badge/Latest%20Release-v1.0.0-blue?style=flat-square)](https://github.com/Nihal-live/Erabous_Kernel/releases)<!-- RELEASE_BADGE_END -->
-[![Build](https://img.shields.io/badge/Build-GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)](https://github.com/Nihal-live/Erabous_Kernel/actions/workflows/build-kernel.yml)
+**Tuned. Stable. Honest.**
 
-<!--
-  These are static badges on purpose: shields.io cannot read a PRIVATE repo, so the
-  dynamic /github/v/release and /actions/workflow/status badges show "repo not found".
-  The release badge is rewritten automatically by the workflow after each release.
-  If the repo is made public, you can switch back to:
-  https://img.shields.io/github/v/release/Nihal-live/Erabous_Kernel?label=Latest%20Release&style=flat-square
--->
+A stability-focused Linux kernel for Snapdragon 720G (`miatoll` / `SM7125`) —
+built around real telemetry for sustained responsiveness, real multitasking
+memory retention, cool thermals, deep-sleep efficiency and fast charging.
+**No placebo tweaks.**
+
+<!-- RELEASE_BADGE_START -->
+<a href="https://github.com/Nihal-live/Erabous_Kernel/releases"><img src="https://img.shields.io/badge/Latest%20Release-v1.0.0-blue?style=flat-square&logo=github&logoColor=white" alt="Latest Release"></a>
+<!-- RELEASE_BADGE_END -->
+<img src="https://img.shields.io/badge/Android-11%20to%2017-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android">
+<img src="https://img.shields.io/badge/Kernel-4.14.357-FCC624?style=flat-square&logo=linux&logoColor=white" alt="Kernel">
+<img src="https://img.shields.io/badge/SoC-SM7125%20(720G)-E4002B?style=flat-square&logo=qualcomm&logoColor=white" alt="SoC">
+<br>
+<img src="https://img.shields.io/badge/Root-SukiSU--Nova-8A2BE2?style=flat-square" alt="Root">
+<img src="https://img.shields.io/badge/SUSFS-enabled-success?style=flat-square" alt="SUSFS">
+<img src="https://img.shields.io/badge/KPM-enabled-success?style=flat-square" alt="KPM">
+<img src="https://img.shields.io/badge/Toolchain-Neutron%20Clang%20%2B%20Polly-informational?style=flat-square" alt="Toolchain">
+<img src="https://img.shields.io/badge/License-GPLv2-orange?style=flat-square" alt="License">
+
+[**⬇ Download**](https://github.com/Nihal-live/Erabous_Kernel/releases) &nbsp;•&nbsp;
+[**Devices**](#supported-devices-miatoll) &nbsp;•&nbsp;
+[**Features**](#key-features-verified-in-source) &nbsp;•&nbsp;
+[**Install**](#installation) &nbsp;•&nbsp;
+[**Backup & Restore**](#backup--restore) &nbsp;•&nbsp;
+[**Troubleshooting**](#troubleshooting) &nbsp;•&nbsp;
+[**Build**](#building-from-source)
+
+</div>
+
+> [!NOTE]
+> Every release page has the flashable zip, an optional **SukiSU-Nova Manager** APK, SHA-256 checksums and the per-version changelog.
+
+---
+
+## At a glance
+
+| | |
+|---|---|
+| 🚀 **Smooth** | QTI EAS, 8 ms PELT, `HZ=300`, tuned `schedutil` + SchedTune |
+| 🧠 **Multitasking** | MGLRU with working-set protection, 4 GiB LZ4 zRAM, early `kswapd` |
+| 🌡️ **Cool** | Recalibrated `quiet-therm-step` thermals with staged CPU/GPU throttling |
+| 🔋 **Battery** | Deep-sleep and charger IRQ/uevent storm fixes, TEO cpuidle |
+| ⚡ **Charging** | PD / HVDCP 3.5 up to 33 W with PMIC thermal trips |
+| 🔐 **Root** | SukiSU-Nova + SUSFS + KPM (inline hooks) |
+| 💾 **Safe flashing** | Automatic verified backup of `boot`, `dtbo`, `vbmeta` |
 
 ---
 
@@ -89,6 +125,47 @@ Either file can be absent or missing that version's heading; the notes are built
 2. Flash the kernel zip in a custom recovery (TWRP/OrangeFox) or a Kernel Flasher app (Franco Kernel Manager / Horizon Kernel Flasher).
    * The installer first saves a timestamped backup of your current `boot`, `dtbo` and `vbmeta` to `/sdcard/Erabous-Backup/<date-time>/`, with `SHA256SUMS`, a `RESTORE.txt` (exact `dd` commands) and the install log. The newest 5 backups are kept, and the latest `boot`/`dtbo` are also copied to `/sdcard/backup_boot.img` and `/sdcard/backup_dtbo.img` as before.
 3. Reboot to system and install the **SukiSU-Nova Manager** to manage root access, modules, SUSFS configuration, and KPM.
+
+---
+
+## Backup & Restore
+
+Every flash first saves your current images to `/sdcard/Erabous-Backup/<date-time>/` (`boot.img`, `dtbo.img`, `vbmeta.img` when present) together with `SHA256SUMS`, `RESTORE.txt` and the install log. The newest 5 sets are kept.
+
+To go back, boot to recovery (or a root shell) and run the commands from that folder's `RESTORE.txt`, for example:
+
+```bash
+dd if=/sdcard/Erabous-Backup/<date-time>/boot.img of=/dev/block/by-name/boot
+dd if=/sdcard/Erabous-Backup/<date-time>/dtbo.img of=/dev/block/by-name/dtbo
+```
+
+---
+
+## Troubleshooting
+
+<details>
+<summary><b>Bootloop or black screen after flashing</b></summary>
+
+Boot to recovery and restore the backup above, or flash your ROM's stock `boot.img`/`dtbo.img` again. Attach `install.log` from the backup folder when reporting an issue.
+</details>
+
+<details>
+<summary><b>KPM shows as unavailable in the manager</b></summary>
+
+Make sure you installed the manager that matches the kernel's SukiSU-Nova version (the release page lists the commit), and that you flashed a release built with KPM enabled.
+</details>
+
+<details>
+<summary><b>Root manager does not detect the kernel</b></summary>
+
+Reboot once after flashing, then open the SukiSU-Nova Manager. If it still reports no kernel support, confirm `uname -r` shows `5.15.207-Erabous-vX.Y.Z`.
+</details>
+
+<details>
+<summary><b>Modules do not apply after a restart</b></summary>
+
+Reboot a second time and check the module list. If it persists, send the manager's bug report together with the release version.
+</details>
 
 ---
 
