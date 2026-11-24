@@ -47,6 +47,10 @@ on:
         description: "Optional SHA-256 of the manager APK (verified if set)"
         required: false
         default: ""
+      version_name:
+        description: "Custom version (e.g. v1.1.0) to use for this run's uname, release tag, zip name and changelog lookup; empty = use whatever CONFIG_LOCALVERSION already is in the committed defconfig"
+        required: false
+        default: ""
   # Manual-only: no push trigger. Every run is a deliberate "build this now"
   # decision, so a successful one always publishes a release (see the
   # "Publish Erabous Kernel per-version release" step).
@@ -95,8 +99,23 @@ jobs:
         run: python3 tools/testing/selftests/aw8624/run.py
 
       - name: Show build inputs
+        env:
+          VERSION_NAME: ${{ github.event.inputs.version_name || '' }}
         run: |
-          LOCALVER=$(sed -n 's/^CONFIG_LOCALVERSION=//p' arch/arm64/configs/vendor/xiaomi/miatoll_defconfig | tr -d '"')
+          DEFCONFIG=arch/arm64/configs/vendor/xiaomi/miatoll_defconfig
+          # version_name override: rewrite CONFIG_LOCALVERSION in the actual
+          # defconfig before anything reads it, so the override reaches the
+          # real kernel build (uname) too, not just this run's release metadata.
+          if [ -n "${VERSION_NAME:-}" ]; then
+            NEW_LOCALVER="-Erabous-${VERSION_NAME}"
+            if grep -q '^CONFIG_LOCALVERSION=' "$DEFCONFIG"; then
+              sed -i "s/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=\"${NEW_LOCALVER}\"/" "$DEFCONFIG"
+            else
+              echo "CONFIG_LOCALVERSION=\"${NEW_LOCALVER}\"" >> "$DEFCONFIG"
+            fi
+            echo "version_name override: using ${VERSION_NAME} for this run (CONFIG_LOCALVERSION set to ${NEW_LOCALVER})"
+          fi
+          LOCALVER=$(sed -n 's/^CONFIG_LOCALVERSION=//p' "$DEFCONFIG" | tr -d '"')
           ERABOUS_VER=${LOCALVER#-Erabous-}
           [ -n "$ERABOUS_VER" ] || ERABOUS_VER="unknown"
           echo "ERABOUS_VER=${ERABOUS_VER}" >> "$GITHUB_ENV"
@@ -261,8 +280,9 @@ jobs:
           echo "-- build outputs"
           ls -l out/vmlinux out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz 2>&1 || true
 
+          # KPM is an optional, defconfig-controlled feature - not asserted here.
           # exactly the nine features the sibling branch ships
-          for sym in CONFIG_KSU CONFIG_KPM CONFIG_KALLSYMS CONFIG_KALLSYMS_ALL CONFIG_KSU_SUSFS \
+          for sym in CONFIG_KSU CONFIG_KALLSYMS CONFIG_KALLSYMS_ALL CONFIG_KSU_SUSFS \
                      CONFIG_KSU_SUSFS_SUS_PATH CONFIG_KSU_SUSFS_SUS_MOUNT \
                      CONFIG_KSU_SUSFS_SUS_KSTAT CONFIG_KSU_SUSFS_SPOOF_UNAME \
                      CONFIG_KSU_SUSFS_ENABLE_LOG \
@@ -372,23 +392,29 @@ jobs:
             fi
           done
 
-          # KPM has two halves: the wrapper stubs compiled into the kernel, and the
-          # KernelPatch payload build.sh injects into the Image afterwards.
-          for s in __arm64_sys_truncate __arm64_sys_openat; do
-            if grep -qw "$s" out/System.map 2>/dev/null; then
-              echo "  ok   System.map has $s"
+          # KPM is optional (defconfig CONFIG_KPM). Only assert its two halves -
+          # the wrapper stubs compiled into the kernel, and the KernelPatch
+          # payload build.sh injects into the Image afterwards - when it's
+          # actually turned on for this build; otherwise skip, don't fail.
+          if grep -qx 'CONFIG_KPM=y' out/.config; then
+            for s in __arm64_sys_truncate __arm64_sys_openat; do
+              if grep -qw "$s" out/System.map 2>/dev/null; then
+                echo "  ok   System.map has $s"
+              else
+                echo "::error::$s missing from System.map (KPM wrapper stub was dropped)"
+                fail=1
+              fi
+            done
+            UNP=out/arch/arm64/boot/Image.unpatched
+            IMG=out/arch/arm64/boot/Image
+            if [ -f "$UNP" ] && [ "$(stat -c%s "$IMG")" -gt "$(stat -c%s "$UNP")" ] && ! cmp -s "$UNP" "$IMG"; then
+              echo "  ok   KernelPatch payload injected ($(stat -c%s "$UNP") -> $(stat -c%s "$IMG") bytes)"
             else
-              echo "::error::$s missing from System.map (KPM wrapper stub was dropped)"
+              echo "::error::Image has no KernelPatch payload; KPM will show unavailable"
               fail=1
             fi
-          done
-          UNP=out/arch/arm64/boot/Image.unpatched
-          IMG=out/arch/arm64/boot/Image
-          if [ -f "$UNP" ] && [ "$(stat -c%s "$IMG")" -gt "$(stat -c%s "$UNP")" ] && ! cmp -s "$UNP" "$IMG"; then
-            echo "  ok   KernelPatch payload injected ($(stat -c%s "$UNP") -> $(stat -c%s "$IMG") bytes)"
           else
-            echo "::error::Image has no KernelPatch payload; KPM will show unavailable"
-            fail=1
+            echo "  --   CONFIG_KPM is off in out/.config, skipping KPM checks"
           fi
 
           # fs/susfs.c must have been compiled, not just selected
@@ -754,22 +780,20 @@ jobs:
           ksu = os.environ.get("KSU_COMMIT", "unknown")
           uts = os.environ.get("EXPECTED_REL", f"5.15.207-Erabous-{erabous_ver}")
           gh_repo = os.environ["GH_REPOSITORY"]
-          apk_dl = f"https://github.com/{gh_repo}/releases/download/{erabous_ver}/{apk_name}" if apk_path else ""
+          kpm_on = False
+          if os.path.isfile("out/.config"):
+              with open("out/.config", encoding="utf-8") as f:
+                  kpm_on = any(line.strip() == "CONFIG_KPM=y" for line in f)
+          hiding = "SukiSU-Nova (`{}`) + SUSFS{} + NoMount".format(ksu, " + KPM" if kpm_on else "")
           print(f"## Erabous Kernel {erabous_ver}\n")
           print("**Device:** Xiaomi Snapdragon 720G (`miatoll`: `curtana`, `joyeuse`, `excalibur`, `gram`)  ")
           print("**Tested On:** Redmi Note 9 Pro (`joyeuse`, 6 GB / 64 GB) • Project Infinity-X 4.1 Vanilla (Android 17) + BiTGApps Core  ")
-          print(f"**Kernel Base:** Linux `4.14.357` (UTS `{uts}`) • **Root / Hiding:** SukiSU-Nova (`{ksu}`) + SUSFS + KPM + NoMount\n")
+          print(f"**Kernel Base:** Linux `4.14.357` (UTS `{uts}`) • **Root / Hiding:** {hiding}\n")
           print(notes)
           print()
-          print("### Root Manager (SukiSU-Nova)")
-          if apk_path:
-              print("This kernel ships with **SukiSU-Nova** (KernelSU + SUSFS + KPM). Install the matching manager APK below to manage root access, modules and KPM:")
-              print(f"* **Download SukiSU-Nova Manager:** [{apk_name}]({apk_dl})")
-              if os.environ.get("MGR_NOTE"):
-                  print(f"* {os.environ['MGR_NOTE']}")
+          if apk_path and os.environ.get("MGR_NOTE"):
+              print(f"> {os.environ['MGR_NOTE']}")
               print()
-          else:
-              print("This kernel ships with **SukiSU-Nova** (KernelSU + SUSFS + KPM). Install the SukiSU-Nova manager from its official release page to manage root access, modules and KPM.\n")
           print("### Build Info & Checksum")
           print("| Item | Value |")
           print("|---|---|")
