@@ -852,7 +852,7 @@ CONFIG_UTS_NS=y
 CONFIG_KSU=y
 # KPM: kernel bridge is built in; the KernelPatch payload is injected into the
 # built Image by build.sh (kpm_inject). Needs 64BIT + KALLSYMS_ALL (above).
-CONFIG_KPM=y
+# CONFIG_KPM is not set
 # SUSFS kernel-side addon (version: SUSFS_VERSION in include/linux/susfs.h). Same set as the sibling branch: every
 # feature is stated explicitly rather than inherited from the Kconfig
 # defaults, so what ships is visible here and survives savedefconfig.
