@@ -2,8 +2,8 @@
 
 A tuned, stability-focused Linux kernel for Qualcomm Snapdragon 720G (`miatoll` / `SM7125`) devices — engineered around real telemetry to maximize sustained responsiveness, true multitasking memory retention, cool thermals, deep-sleep efficiency, and fast charging without placebo tweaks.
 
-[![Releases](https://img.shields.io/github/v/release/bagaasadit/Flow-Kernel?label=Latest%20Release&style=flat-square)](https://github.com/bagaasadit/Flow-Kernel/releases)
-[![Build Status](https://img.shields.io/github/actions/workflow/status/bagaasadit/Flow-Kernel/build-kernel.yml?branch=main&label=CI%20Build&style=flat-square)](https://github.com/bagaasadit/Flow-Kernel/actions/workflows/build-kernel.yml)
+[![Releases](https://img.shields.io/github/v/release/Nihal-live/Erabous_Kernel?label=Latest%20Release&style=flat-square)](https://github.com/Nihal-live/Erabous_Kernel/releases)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/Nihal-live/Erabous_Kernel/build-kernel.yml?branch=main&label=CI%20Build&style=flat-square)](https://github.com/Nihal-live/Erabous_Kernel/actions/workflows/build-kernel.yml)
 
 ---
 
@@ -28,7 +28,7 @@ While the unified `miatoll` build supports all four variants above, all telemetr
 ## Kernel Base & Version Identity
 
 * **True Kernel Source Base:** Linux `4.14.357` (Qualcomm `msm-4.14` / `atoll`) with targeted modern Linux 5.x/6.x subsystem backports (MGLRU, `BLK_WBT`, BBRv3, LZ4 v1.11, TEO cpuidle, SUSFS, etc.).
-* **Reported `uname -r` (`5.15.207-Flow-vX.Y.Z`):** Derived dynamically from `CONFIG_LOCALVERSION` under `CONFIG_FAKE_UNAME_5_15=y` in [`init/version.c`](init/version.c) so modern Android 15–17 ROMs, userspace tooling, and apps remain fully compatible.
+* **Reported `uname -r` (`5.15.207-Erabous-vX.Y.Z`):** Derived dynamically from `CONFIG_LOCALVERSION` under `CONFIG_FAKE_UNAME_5_15=y` in [`init/version.c`](init/version.c) so modern Android 15–17 ROMs, userspace tooling, and apps remain fully compatible.
 
 ---
 
@@ -54,7 +54,7 @@ While the unified `miatoll` build supports all four variants above, all telemetr
 * **Fast Charging:** Unlocked PD / HVDCP3.5 33W charging ceiling with calibrated PMIC charging thermal trips.
 
 ### Root, Networking & Extras
-* **BakaSU + SUSFS + NoMount:** Inline-hooked KernelSU (BakaSU) with full SUSFS hiding hooks intact for banking compatibility.
+* **SukiSU-Nova + SUSFS + KPM:** Inline-hooked KernelSU (SukiSU-Nova) with full SUSFS hiding hooks and KPM (KernelPatch module support) intact for banking compatibility.
 * **Networking:** `BBRv3` (`CONFIG_DEFAULT_BBR=y`) paired with `fq_codel` (`WESTWOOD` & `CUBIC` also built-in).
 * **Display & Haptics:** KCAL color calibration (`CONFIG_DRM_MSM_KCAL_CTRL=y`), refined AW8624 perceptual gain curve (`0x44`/`0x6C`/`0x74`) + `wf_10` `3300 mV` tuning for firmer Back Gesture feedback, 5s-cached `ram_vbat_comp` voltage compensation, and extended `stop_delay` poll reliability.
 
@@ -62,20 +62,25 @@ While the unified `miatoll` build supports all four variants above, all telemetr
 
 ## Downloads & Releases
 
-Every release version has its own dedicated release page containing the flashable kernel zip, matching **BakaSU Manager APK**, SHA-256 checksums, and per-version changelog:
+Every release version has its own dedicated release page containing the flashable kernel zip, matching **SukiSU-Nova Manager APK**, SHA-256 checksums, and per-version changelog:
 
-* **All Releases (Per-Version):** 👉 **[GitHub Releases](https://github.com/bagaasadit/Flow-Kernel/releases)**
-* **BakaSU Manager APK (`v4.2.0-rc3`):** [BakaSU_v4.2.0-rc3_35252-arm64-v8a-release.apk](https://github.com/bagaasadit/Flow-Kernel/releases/download/v1.2.3/BakaSU_v4.2.0-rc3_35252-arm64-v8a-release.apk)  
-  SHA-256: `43ccd6ec08844bf656b0800d84567c4f04412203446e6dada9570008f180fe25`
+* **All Releases (Per-Version):** 👉 **[GitHub Releases](https://github.com/Nihal-live/Erabous_Kernel/releases)**
+* **SukiSU-Nova Manager APK:** attached to each [release](https://github.com/Nihal-live/Erabous_Kernel/releases) page when configured (see `NOVA_APK_URL` in the workflow).
+
+Each release page's notes are assembled from two files, matched by version heading (`## [vX.Y.Z]`):
+* **`CHANGELOG.md`** — this fork's own changes, shown first.
+* **`ORIGINAL_CHANGELOG.md`** — the upstream project's changelog, preserved and shown in a collapsible section underneath for credit/history.
+
+Either file can be absent or missing that version's heading; the notes are built from whichever is present.
 
 ---
 
 ## Installation
 
-1. Download `Flow-Kernel-vX.Y.Z-miatoll-BakaSU.zip` **and** `BakaSU_v4.2.0-rc3_35252-arm64-v8a-release.apk` from the version's page under **[Releases](https://github.com/bagaasadit/Flow-Kernel/releases)** (verify the SHA-256 checksums if desired).
+1. Download `Erabous-Kernel-vX.Y.Z-miatoll-Nova.zip` (and the SukiSU-Nova manager APK, if attached) from the version's page under **[Releases](https://github.com/Nihal-live/Erabous_Kernel/releases)** (verify the SHA-256 checksums if desired).
 2. Flash the kernel zip in a custom recovery (TWRP/OrangeFox) or a Kernel Flasher app (Franco Kernel Manager / Horizon Kernel Flasher).
    * AnyKernel3 automatically backs up your current `boot` and `dtbo` images to `/sdcard/backup_boot.img` and `/sdcard/backup_dtbo.img` before flashing.
-3. Reboot to system and install **BakaSU Manager** (`BakaSU_v4.2.0-rc3_35252-arm64-v8a-release.apk`) to manage root access, modules, and SUSFS configuration.
+3. Reboot to system and install the **SukiSU-Nova Manager** to manage root access, modules, SUSFS configuration, and KPM.
 
 ---
 
@@ -88,15 +93,15 @@ Every release version has its own dedicated release page containing the flashabl
 
 ## Building from Source
 
-Flow Kernel builds using LLVM / **Neutron Clang** with ThinLTO + Polly (`CONFIG_LLVM_POLLY=y`, no GNU binutils).
+Erabous Kernel builds using LLVM / **Neutron Clang** with ThinLTO + Polly (`CONFIG_LLVM_POLLY=y`, no GNU binutils).
 
 ```bash
-git clone --depth=1 https://github.com/bagaasadit/Flow-Kernel.git -b main Flow-Kernel
-cd Flow-Kernel
+git clone --depth=1 https://github.com/Nihal-live/Erabous_Kernel.git -b main Erabous-Kernel
+cd Erabous-Kernel
 ./build.sh
 ```
 
-`build.sh` validates host prerequisites (`make`, `tar`, `zip`, `bc`, `bison`, `flex`, `zstd`, `curl`/`wget`), probes Polly support, clones BakaSU at the pinned commit, compiles `out/arch/arm64/boot/Image`, `cust-atoll-ab.dtb`, and `dtbo.img`, and packages `AnyKernel/Flow-Kernel-vX.Y.Z-BakaSU-miatoll-<timestamp>.zip`.
+`build.sh` validates host prerequisites (`make`, `tar`, `zip`, `bc`, `bison`, `flex`, `zstd`, `curl`/`wget`), probes Polly support, clones SukiSU-Nova at the pinned commit, compiles `out/arch/arm64/boot/Image`, `cust-atoll-ab.dtb`, and `dtbo.img`, and packages `AnyKernel/Erabous-Kernel-vX.Y.Z-Nova-miatoll-<timestamp>.zip`.
 
 ---
 
@@ -104,6 +109,6 @@ cd Flow-Kernel
 
 * Upstream kernel lineage: **Sixfaced** ([`NothingNormal`](https://github.com/NothingNormal) / `rkmandilwar-rgb`) & **BlackHole** (`kim_chi_96` / `arshad-jamil33`) — full git commit history preserved
 * Linux Kernel contributors & Qualcomm CAF / LineageOS `msm-4.14` (`atoll` / `miatoll`) base
-* [Baka-SU / BakaSU](https://github.com/Baka-SU/BakaSU) & SUSFS contributors
+* [SukiSU-Ultra / SukiSU-Nova](https://github.com/SukiSU-Ultra/SukiSU-Ultra) & SUSFS contributors
 * Neutron Toolchains, osm0sis (AnyKernel3), and upstream MGLRU / BBRv3 / BLK_WBT authors
 * Licensed under the **GNU General Public License v2.0 (GPLv2)** — see [COPYING](COPYING).

@@ -155,12 +155,12 @@ rm -rf AnyKernel
 
 # ---------------------------------------------------------------------------
 # SukiSU-Nova driver. drivers/kernelsu is a symlink to ../KernelSU/kernel, so
-# the driver source is not vendored in this tree. scripts/ksu-nova-flow-setup.sh
+# the driver source is not vendored in this tree. scripts/ksu-nova-erabous-setup.sh
 # fetches it at a pinned commit, applies the 4.14 driver ports and adapts the
 # tree's existing SUSFS hooks to it. It is idempotent, so running it here after
 # CI already ran it only re-verifies.
 # ---------------------------------------------------------------------------
-bash scripts/ksu-nova-flow-setup.sh || { echo " Failed to set up SukiSU-Nova"; exit 1; }
+bash scripts/ksu-nova-erabous-setup.sh || { echo " Failed to set up SukiSU-Nova"; exit 1; }
 if [ ! -e drivers/kernelsu/Makefile ]; then
     echo "ERROR: drivers/kernelsu is not a usable symlink to ../KernelSU/kernel." >&2
     echo "       Check this tree out on a filesystem with symlink support." >&2
@@ -334,15 +334,15 @@ exit 1
 fi
 
 echo -e " Kernel Compile Successful"
-FLOW_VER=$(sed -n 's/^CONFIG_LOCALVERSION="-Flow-\([^"]*\)"/\1/p' arch/arm64/configs/vendor/xiaomi/miatoll_defconfig)
-[ -n "$FLOW_VER" ] || FLOW_VER="v1.2.0"
+ERABOUS_VER=$(sed -n 's/^CONFIG_LOCALVERSION="-Erabous-\([^"]*\)"/\1/p' arch/arm64/configs/vendor/xiaomi/miatoll_defconfig)
+[ -n "$ERABOUS_VER" ] || ERABOUS_VER="v1.0.0"
 rm -rf AnyKernel
 cp -a AnyKernel3 AnyKernel
 cp "$kimage" AnyKernel/Image
 cp "$dtb_src" AnyKernel/dtb
 cp out/arch/arm64/boot/dtbo.img AnyKernel/dtbo.img
 cd AnyKernel
-zip -r9 "Flow-Kernel-${FLOW_VER}-Nova-miatoll-${TANGGAL}.zip" *
+zip -r9 "Erabous-Kernel-${ERABOUS_VER}-Nova-miatoll-${TANGGAL}.zip" *
 cd ../
 }
 compile
