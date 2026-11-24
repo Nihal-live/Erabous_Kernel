@@ -7,6 +7,6 @@ All notable changes to Erabous Kernel. A section is added automatically for ever
 
 - First Erabous Kernel release for miatoll (`curtana`, `joyeuse`, `excalibur`, `gram`), Android 11 - 17
 - SukiSU-Nova + SUSFS + KPM, built into the kernel
-- New AnyKernel3 installer: timestamped and checksummed backup of `boot`, `dtbo` and `vbmeta`, `RESTORE.txt`, install log, last 5 backups kept
-- CI is manual-only and every successful run publishes a release with the zip, SHA-256 checksums and optional SukiSU-Nova manager APK
+- New AnyKernel3 installer: timestamped and checksummed backup of `boot` and `dtbo` (only inside `Erabous-Backup/`), `RESTORE.txt`, install log, last 5 backups kept
+- CI is manual-only and every successful run publishes a release with the zip, SHA-256 checksums, the matching SukiSU-Nova manager APK, and both the kernel and manager changelogs
 - Redesigned README with linked badges, backup/restore guide and troubleshooting
