@@ -34,6 +34,19 @@ on:
         description: "KPM patch tool (patch_linux) URL; empty = build.sh defaults"
         required: false
         default: ""
+      release_manager_apk:
+        description: "Attach the SukiSU-Nova manager APK to the release"
+        type: boolean
+        required: false
+        default: false
+      manager_apk_url:
+        description: "Manager APK direct URL; empty = latest APK from the SukiSU-Nova releases"
+        required: false
+        default: ""
+      manager_apk_sha256:
+        description: "Optional SHA-256 of the manager APK (verified if set)"
+        required: false
+        default: ""
   # Manual-only: no push trigger. Every run is a deliberate "build this now"
   # decision, so a successful one always publishes a release (see the
   # "Publish Erabous Kernel per-version release" step).
@@ -56,11 +69,15 @@ env:
   KBUILD_BUILD_HOST: builder
   # KPM: empty means build.sh uses its built-in download URLs
   KPM_PATCH_URL: ${{ github.event.inputs.kpm_patch_url || '' }}
-  # SukiSU-Nova manager APK to attach to the release. Fill all three in once you
-  # have the real download link; while NOVA_APK_URL is empty no APK is attached.
+  # SukiSU-Nova manager APK, controlled by the run inputs above:
+  #   release_manager_apk=true            -> attach it (URL given, else latest upstream APK)
+  #   manager_apk_url set                 -> attach that exact APK (even if the box is off)
+  #   both off/empty                      -> kernel zip only
   NOVA_APK_NAME: SukiSU-Nova-Manager.apk
-  NOVA_APK_URL: ""
-  NOVA_APK_SHA256: ""
+  NOVA_APK_URL: ${{ github.event.inputs.manager_apk_url || '' }}
+  NOVA_APK_SHA256: ${{ github.event.inputs.manager_apk_sha256 || '' }}
+  RELEASE_MANAGER_APK: ${{ github.event.inputs.release_manager_apk || 'false' }}
+  NOVA_APK_UPSTREAM: SukiSU-Nova/SukiSU-Nova
 
 jobs:
   build:
@@ -542,6 +559,17 @@ jobs:
           cp "$SRC" "$OUT"
           APK_PATH=""
           ASSETS=("$OUT")
+          # Toggle on but no URL given: take the newest non-debug .apk from the
+          # upstream SukiSU-Nova release. Non-fatal: no APK just means zip only.
+          if [ "${RELEASE_MANAGER_APK:-false}" = "true" ] && [ -z "${NOVA_APK_URL:-}" ]; then
+            NOVA_APK_URL=$(gh release view --repo "${NOVA_APK_UPSTREAM}" --json assets \
+              -q '[.assets[] | select(.name | endswith(".apk")) | select(.name | test("debug") | not) | .browser_download_url][0] // empty' 2>/dev/null || true)
+            if [ -n "$NOVA_APK_URL" ]; then
+              echo "Manager APK auto-detected: $NOVA_APK_URL"
+            else
+              echo "::warning::release_manager_apk is on but no APK was found upstream; paste a direct URL in manager_apk_url. Releasing the kernel zip only."
+            fi
+          fi
           if [ -n "${NOVA_APK_URL:-}" ]; then
             APK_PATH="$RUNNER_TEMP/${NOVA_APK_NAME}"
             curl -fL --retry 3 --retry-delay 3 -o "$APK_PATH" "${NOVA_APK_URL}"
@@ -640,4 +668,36 @@ jobs:
           fi
           gh release view "${ERABOUS_VER}" --json tagName,name,url,assets \
             -q '.tagName + " | " + .name + " | " + .url + " | " + (.assets | map(.name + " " + (.size|tostring) + "B") | join(", "))'
+
+      # Keep the README "Latest Release" badge in sync. The badge is a static
+      # shields.io badge (dynamic ones cannot read a private repo), so it has to
+      # be rewritten here. Non-fatal: the release is already published.
+      - name: Update README release badge
+        if: success()
+        continue-on-error: true
+        run: |
+          set -eu
+          python3 - << 'PY'
+          import os, re
+          ver = os.environ["ERABOUS_VER"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          msg = ver.replace("-", "--").replace("_", "__").replace(" ", "_")
+          badge = (f"[![Latest Release](https://img.shields.io/badge/Latest%20Release-{msg}-blue?style=flat-square)]"
+                   f"(https://github.com/{repo}/releases/tag/{ver})")
+          text = open("README.md", encoding="utf-8").read()
+          new, n = re.subn(r"(<!-- RELEASE_BADGE_START -->).*?(<!-- RELEASE_BADGE_END -->)",
+                           lambda m: m.group(1) + badge + m.group(2), text, flags=re.S)
+          if n != 1:
+              raise SystemExit("README release badge markers not found")
+          open("README.md", "w", encoding="utf-8").write(new)
+          PY
+          if git diff --quiet -- README.md; then
+            echo "README badge already up to date"
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -q -m "docs: release badge -> ${ERABOUS_VER} [skip ci]"
+          git push origin "HEAD:${{ github.ref_name }}"
 
