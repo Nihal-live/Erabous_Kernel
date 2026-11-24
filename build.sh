@@ -299,11 +299,35 @@ fi
 chmod +x "$bin"
 
 cp "$boot/Image" "$work/Image"
+
+# If CONFIG_FAKE_UNAME_5_15=y is active, patch_linux misreads linux_banner as
+# GKI 5.15 and injects broken GKI hooks. Temporarily swap the 8-byte version
+# string to real 4.14.357 in-place so patch_linux uses Non-GKI 4.14 logic,
+# then restore 5.15.207 in oImage afterwards.
+python3 - "$work/Image" << 'PY'
+import sys
+p = sys.argv[1]
+data = open(p, "rb").read()
+if b"Linux version 5.15.207" in data:
+    open(p, "wb").write(data.replace(b"Linux version 5.15.207", b"Linux version 4.14.357", 1))
+    print("KPM: temporarily masked fake 5.15.207 banner -> 4.14.357 for Non-GKI detection")
+PY
+
 ( cd "$work" && "$bin" ) || { echo "ERROR: KPM patch tool failed" >&2; exit 1; }
 if [ ! -s "$work/oImage" ]; then
 echo "ERROR: KPM patch tool produced no oImage" >&2
 exit 1
 fi
+
+python3 - "$work/oImage" << 'PY'
+import sys
+p = sys.argv[1]
+data = open(p, "rb").read()
+if b"Linux version 4.14.357" in data:
+    open(p, "wb").write(data.replace(b"Linux version 4.14.357", b"Linux version 5.15.207", 1))
+    print("KPM: restored fake 5.15.207 banner in patched oImage")
+PY
+
 if [ "$(stat -c%s "$work/oImage")" -le "$(stat -c%s "$boot/Image")" ] || cmp -s "$work/oImage" "$boot/Image"; then
 echo "ERROR: patched Image is not larger than the original - nothing was injected" >&2
 exit 1
