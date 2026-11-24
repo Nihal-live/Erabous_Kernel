@@ -12,15 +12,18 @@ memory retention, cool thermals, deep-sleep efficiency and fast charging.
 <!-- RELEASE_BADGE_START -->
 <a href="https://github.com/Nihal-live/Erabous_Kernel/releases"><img src="https://img.shields.io/badge/Latest%20Release-v1.0.0-blue?style=flat-square&logo=github&logoColor=white" alt="Latest Release"></a>
 <!-- RELEASE_BADGE_END -->
-<img src="https://img.shields.io/badge/Android-11%20to%2017-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android">
-<img src="https://img.shields.io/badge/Kernel-4.14.357-FCC624?style=flat-square&logo=linux&logoColor=white" alt="Kernel">
-<img src="https://img.shields.io/badge/SoC-SM7125%20(720G)-E4002B?style=flat-square&logo=qualcomm&logoColor=white" alt="SoC">
+<a href="#supported-devices-miatoll"><img src="https://img.shields.io/badge/Android-11%20to%2017-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android"></a>
+<a href="https://github.com/Nihal-live/Erabous_Kernel/tree/main"><img src="https://img.shields.io/badge/Kernel-4.14.357-FCC624?style=flat-square&logo=linux&logoColor=white" alt="Kernel"></a>
+<a href="#supported-devices-miatoll"><img src="https://img.shields.io/badge/SoC-SM7125%20(720G)-E4002B?style=flat-square&logo=qualcomm&logoColor=white" alt="SoC"></a>
+<a href="https://github.com/Nihal-live/Erabous_Kernel"><img src="https://img.shields.io/badge/Source-Erabous__Kernel-181717?style=flat-square&logo=github&logoColor=white" alt="Source"></a>
+<a href="https://github.com/Nihal-live/Erabous_Kernel/blob/main/CHANGELOG.md"><img src="https://img.shields.io/badge/Changelog-view-9cf?style=flat-square" alt="Changelog"></a>
+<a href="https://github.com/Nihal-live/Erabous_Kernel/releases"><img src="https://img.shields.io/badge/All%20Releases-browse-blueviolet?style=flat-square" alt="All Releases"></a>
 <br>
-<img src="https://img.shields.io/badge/Root-SukiSU--Nova-8A2BE2?style=flat-square" alt="Root">
-<img src="https://img.shields.io/badge/SUSFS-enabled-success?style=flat-square" alt="SUSFS">
-<img src="https://img.shields.io/badge/KPM-enabled-success?style=flat-square" alt="KPM">
-<img src="https://img.shields.io/badge/Toolchain-Neutron%20Clang%20%2B%20Polly-informational?style=flat-square" alt="Toolchain">
-<img src="https://img.shields.io/badge/License-GPLv2-orange?style=flat-square" alt="License">
+<a href="https://github.com/SukiSU-Nova/SukiSU-Nova"><img src="https://img.shields.io/badge/Root-SukiSU--Nova-8A2BE2?style=flat-square" alt="Root"></a>
+<a href="https://gitlab.com/simonpunk/susfs4ksu"><img src="https://img.shields.io/badge/SUSFS-enabled-success?style=flat-square" alt="SUSFS"></a>
+<a href="https://github.com/SukiSU-Ultra/SukiSU-Ultra"><img src="https://img.shields.io/badge/KPM-enabled-success?style=flat-square" alt="KPM"></a>
+<a href="https://github.com/Neutron-Toolchains/clang-build-catalogue"><img src="https://img.shields.io/badge/Toolchain-Neutron%20Clang%20%2B%20Polly-informational?style=flat-square" alt="Toolchain"></a>
+<a href="https://github.com/Nihal-live/Erabous_Kernel/blob/main/COPYING"><img src="https://img.shields.io/badge/License-GPLv2-orange?style=flat-square" alt="License"></a>
 
 [**⬇ Download**](https://github.com/Nihal-live/Erabous_Kernel/releases) &nbsp;•&nbsp;
 [**Devices**](#supported-devices-miatoll) &nbsp;•&nbsp;
@@ -112,7 +115,7 @@ Every release version has its own dedicated release page containing the flashabl
 * **SukiSU-Nova Manager APK:** attached to a release when you tick **release_manager_apk** (or paste a URL in **manager_apk_url**) while running the workflow.
 
 Each release page's notes are assembled from two files, matched by version heading (`## [vX.Y.Z]`):
-* **`CHANGELOG.md`** — this fork's own changes, shown first.
+* **`CHANGELOG.md`** — this fork's own changes, shown first. A section is added automatically on every release from the commits since the previous one; a `## [vX.Y.Z]` section you write yourself is used as written.
 * **`ORIGINAL_CHANGELOG.md`** — the upstream project's changelog, preserved and shown in a collapsible section underneath for credit/history.
 
 Either file can be absent or missing that version's heading; the notes are built from whichever is present.
