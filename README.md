@@ -1,4 +1,4 @@
-# Flow Kernel
+# Erabous_Kernel
 
 A tuned, stability-focused Linux kernel for Qualcomm Snapdragon 720G (`miatoll` / `SM7125`) devices — engineered around real telemetry to maximize sustained responsiveness, true multitasking memory retention, cool thermals, deep-sleep efficiency, and fast charging without placebo tweaks.
 
