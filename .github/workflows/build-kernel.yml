@@ -1,12 +1,15 @@
-# Flow Kernel CI — miatoll (SM7125 / atoll), arm64, 4.14
+# Erabous Kernel CI — miatoll (SM7125 / atoll), arm64, 4.14
 #
 # Built standalone on main (SukiSU-Nova builtin + SUSFS + KPM):
+#   * Manual-only: workflow_dispatch is the sole trigger, no push trigger.
+#     Every successful run publishes a release automatically.
 #   * Derives version dynamically from CONFIG_LOCALVERSION and publishes each
 #     version on its own dedicated release page (releases/tag/<version>) with
-#     per-version changelog & SHA-256 checksums.
+#     per-version changelog (CHANGELOG.md plus the preserved upstream
+#     ORIGINAL_CHANGELOG.md) & SHA-256 checksums.
 #   * SukiSU-Nova is NOT vendored: drivers/kernelsu is a symlink to
 #     ../KernelSU/kernel, and the driver is cloned at a pinned commit by
-#     scripts/ksu-nova-flow-setup.sh.
+#     scripts/ksu-nova-erabous-setup.sh.
 #   * KPM: build.sh injects the KernelPatch payload into the built Image
 #     (kpm_inject); the verify step checks it actually happened.
 #   * Upstream credits & full GPLv2 commit history preserved.
@@ -17,7 +20,7 @@
 #     iterations still make progress
 #   * artifact upload fails loudly if the zip is missing instead of
 #     silently "warning"
-name: Flow Kernel CI
+name: Erabous Kernel CI
 
 on:
   # manual runs, with the toolchain tag overridable for testing a bump
@@ -31,15 +34,11 @@ on:
         description: "KPM patch tool (patch_linux) URL; empty = build.sh defaults"
         required: false
         default: ""
-  push:
-    branches-ignore:
-      - build-logs
-    # doc-only pushes cannot change the resulting Image.gz
-    paths-ignore:
-      - "**.md"
-      - "Documentation/**"
+  # Manual-only: no push trigger. Every run is a deliberate "build this now"
+  # decision, so a successful one always publishes a release (see the
+  # "Publish Erabous Kernel per-version release" step).
 
-# one build per ref; a new push cancels the previous run
+# one build per ref; a new manual run cancels a run already in progress
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -65,7 +64,7 @@ env:
 
 jobs:
   build:
-    name: Build Flow Kernel (miatoll, arm64, SukiSU-Nova + SUSFS + KPM)
+    name: Build Erabous Kernel (miatoll, arm64, SukiSU-Nova + SUSFS + KPM)
     runs-on: ubuntu-24.04
     # LTO + Polly on a 4 vCPU runner is slow; 6h is the GitHub maximum
     timeout-minutes: 360
@@ -80,12 +79,12 @@ jobs:
       - name: Show build inputs
         run: |
           LOCALVER=$(sed -n 's/^CONFIG_LOCALVERSION=//p' arch/arm64/configs/vendor/xiaomi/miatoll_defconfig | tr -d '"')
-          FLOW_VER=${LOCALVER#-Flow-}
-          [ -n "$FLOW_VER" ] || FLOW_VER="unknown"
-          echo "FLOW_VER=${FLOW_VER}" >> "$GITHUB_ENV"
+          ERABOUS_VER=${LOCALVER#-Erabous-}
+          [ -n "$ERABOUS_VER" ] || ERABOUS_VER="unknown"
+          echo "ERABOUS_VER=${ERABOUS_VER}" >> "$GITHUB_ENV"
           echo "EXPECTED_REL=5.15.207${LOCALVER}" >> "$GITHUB_ENV"
           {
-            echo "## Flow Kernel ${FLOW_VER} build inputs"
+            echo "## Erabous Kernel ${ERABOUS_VER} build inputs"
             echo
             echo "| item | value |"
             echo "|---|---|"
@@ -95,7 +94,7 @@ jobs:
             echo "| kernel | \`$(awk -F' = ' '/^(VERSION|PATCHLEVEL|SUBLEVEL) = /{printf "%s.", $2}' Makefile | sed 's/\.$//')\` |"
             echo "| defconfig | \`vendor/xiaomi/miatoll_defconfig\` |"
             echo "| localversion | \`${LOCALVER}\` |"
-            echo "| flow_ver | \`${FLOW_VER}\` |"
+            echo "| erabous_ver | \`${ERABOUS_VER}\` |"
             echo "| neutron tag | \`${NEUTRON_TAG}\` |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -215,7 +214,7 @@ jobs:
           set -euo pipefail
           # Fetches SukiSU-Nova at the pinned commit into KernelSU/, applies the
           # 4.14 driver ports and adapts the tree's SUSFS hooks to it.
-          bash scripts/ksu-nova-flow-setup.sh
+          bash scripts/ksu-nova-erabous-setup.sh
           echo "KSU_COMMIT=$(git -C KernelSU log -1 --format=%h)" >> "$GITHUB_ENV"
           test -e drivers/kernelsu/Makefile || {
             echo "::error::drivers/kernelsu is not a usable symlink to ../KernelSU/kernel"
@@ -244,16 +243,8 @@ jobs:
           echo "-- build outputs"
           ls -l out/vmlinux out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz 2>&1 || true
 
-          # KPM is optional (toggled via CONFIG_KPM in the defconfig); every
-          # other feature here is mandatory.
-          if grep -qx "CONFIG_KPM=y" out/.config; then
-            KPM_ON=1
-          else
-            KPM_ON=0
-            echo "  --   CONFIG_KPM off (intentionally disabled for this build)"
-          fi
-
-          for sym in CONFIG_KSU CONFIG_KALLSYMS CONFIG_KALLSYMS_ALL CONFIG_KSU_SUSFS \
+          # exactly the nine features the sibling branch ships
+          for sym in CONFIG_KSU CONFIG_KPM CONFIG_KALLSYMS CONFIG_KALLSYMS_ALL CONFIG_KSU_SUSFS \
                      CONFIG_KSU_SUSFS_SUS_PATH CONFIG_KSU_SUSFS_SUS_MOUNT \
                      CONFIG_KSU_SUSFS_SUS_KSTAT CONFIG_KSU_SUSFS_SPOOF_UNAME \
                      CONFIG_KSU_SUSFS_ENABLE_LOG \
@@ -315,7 +306,7 @@ jobs:
             fi
           done
 
-          # Flow v1.1.0+ / v1.2.0: verify MGLRU, UI/MM responsiveness, and BLK_WBT flags stay active
+          # Erabous v1.1.0+ / v1.2.0: verify MGLRU, UI/MM responsiveness, and BLK_WBT flags stay active
           for sym in CONFIG_LRU_GEN CONFIG_LRU_GEN_ENABLED \
                      CONFIG_PELT_UTIL_HALFLIFE_8 \
                      CONFIG_BALANCE_ANON_FILE_RECLAIM CONFIG_HZ_300 \
@@ -325,12 +316,12 @@ jobs:
             if grep -qx "$sym=y" out/.config; then
               echo "  ok   $sym=y"
             else
-              echo "::error::$sym must stay enabled for Flow MM/UI/UFS responsiveness"
+              echo "::error::$sym must stay enabled for Erabous MM/UI/UFS responsiveness"
               fail=1
             fi
           done
 
-          # Flow v1.1.0: ensure BORE, CASS, CFS_BANDWIDTH, SSBD and unpriv-BPF lockout stay off
+          # Erabous v1.1.0: ensure BORE, CASS, CFS_BANDWIDTH, SSBD and unpriv-BPF lockout stay off
           for sym in CONFIG_SCHED_BORE CONFIG_SCHED_CASS CONFIG_CFS_BANDWIDTH CONFIG_ARM64_SSBD CONFIG_BPF_UNPRIV_DEFAULT_OFF; do
             if grep -qx "$sym=y" out/.config; then
               echo "::error::$sym must stay off for QTI EAS / AOSP responsiveness and MM stability"
@@ -365,26 +356,21 @@ jobs:
 
           # KPM has two halves: the wrapper stubs compiled into the kernel, and the
           # KernelPatch payload build.sh injects into the Image afterwards.
-          # Both only apply when CONFIG_KPM is on.
-          if [ "$KPM_ON" = 1 ]; then
-            for s in __arm64_sys_truncate __arm64_sys_openat; do
-              if grep -qw "$s" out/System.map 2>/dev/null; then
-                echo "  ok   System.map has $s"
-              else
-                echo "::error::$s missing from System.map (KPM wrapper stub was dropped)"
-                fail=1
-              fi
-            done
-            UNP=out/arch/arm64/boot/Image.unpatched
-            IMG=out/arch/arm64/boot/Image
-            if [ -f "$UNP" ] && [ "$(stat -c%s "$IMG")" -gt "$(stat -c%s "$UNP")" ] && ! cmp -s "$UNP" "$IMG"; then
-              echo "  ok   KernelPatch payload injected ($(stat -c%s "$UNP") -> $(stat -c%s "$IMG") bytes)"
+          for s in __arm64_sys_truncate __arm64_sys_openat; do
+            if grep -qw "$s" out/System.map 2>/dev/null; then
+              echo "  ok   System.map has $s"
             else
-              echo "::error::Image has no KernelPatch payload; KPM will show unavailable"
+              echo "::error::$s missing from System.map (KPM wrapper stub was dropped)"
               fail=1
             fi
+          done
+          UNP=out/arch/arm64/boot/Image.unpatched
+          IMG=out/arch/arm64/boot/Image
+          if [ -f "$UNP" ] && [ "$(stat -c%s "$IMG")" -gt "$(stat -c%s "$UNP")" ] && ! cmp -s "$UNP" "$IMG"; then
+            echo "  ok   KernelPatch payload injected ($(stat -c%s "$UNP") -> $(stat -c%s "$IMG") bytes)"
           else
-            echo "  --   skipping KPM wrapper/payload checks (CONFIG_KPM off)"
+            echo "::error::Image has no KernelPatch payload; KPM will show unavailable"
+            fail=1
           fi
 
           # fs/susfs.c must have been compiled, not just selected
@@ -438,10 +424,10 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          ZIP=$(ls -1 AnyKernel/Flow-Kernel-*.zip | head -1)
+          ZIP=$(ls -1 AnyKernel/Erabous-Kernel-*.zip | head -1)
           ls -lh "$ZIP"
           {
-            echo "## Flow Kernel ${FLOW_VER} build artifact"
+            echo "## Erabous Kernel ${ERABOUS_VER} build artifact"
             echo
             echo "| item | value |"
             echo "|---|---|"
@@ -458,8 +444,8 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Flow-Kernel-${{ env.FLOW_VER }}-Nova-miatoll
-          path: AnyKernel/Flow-Kernel-*.zip
+          name: Erabous-Kernel-${{ env.ERABOUS_VER }}-Nova-miatoll
+          path: AnyKernel/Erabous-Kernel-*.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 30
@@ -470,7 +456,7 @@ jobs:
           LOG="$RUNNER_TEMP/build.log"
           [ -f "$LOG" ] || : > "$LOG"
           {
-            echo "# Flow Kernel CI - FAILED run #${{ github.run_number }}"
+            echo "# Erabous Kernel CI - FAILED run #${{ github.run_number }}"
             echo
             echo "- run URL : ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
             echo "- ref     : ${{ github.ref }}"
@@ -541,15 +527,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-      # Publish the Flow Kernel Nova zip (and the manager APK, if configured) on a per-version GitHub Release page.
-      - name: Publish Flow Kernel per-version release
-        if: success() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/bakasu')
+      # Publish the Erabous Kernel Nova zip (and the manager APK, if configured) on a per-version GitHub Release page.
+      # Manual-only trigger (see `on:` above) means every run here was a deliberate
+      # "build this" decision, so every successful run publishes - no branch gate.
+      - name: Publish Erabous Kernel per-version release
+        if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPOSITORY: ${{ github.repository }}
         run: |
           set -eu
-          SRC=$(ls -1 AnyKernel/Flow-Kernel-*.zip | head -1)
-          OUT="$RUNNER_TEMP/Flow-Kernel-${FLOW_VER}-miatoll-Nova.zip"
+          SRC=$(ls -1 AnyKernel/Erabous-Kernel-*.zip | head -1)
+          OUT="$RUNNER_TEMP/Erabous-Kernel-${ERABOUS_VER}-miatoll-Nova.zip"
           cp "$SRC" "$OUT"
           APK_PATH=""
           ASSETS=("$OUT")
@@ -565,21 +554,37 @@ jobs:
           export OUT APK_PATH
           python3 - << 'PY' > "$RUNNER_TEMP/RELEASE_NOTES.md"
           import hashlib, os, re, subprocess
-          flow_ver = os.environ["FLOW_VER"]
+          erabous_ver = os.environ["ERABOUS_VER"]
           out_zip = os.environ["OUT"]
           apk_path = os.environ.get("APK_PATH", "")
           apk_name = os.environ.get("NOVA_APK_NAME", "")
           apk_sha = os.environ.get("NOVA_APK_SHA256", "")
-          notes = ""
-          if os.path.isfile("CHANGELOG.md"):
-              with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+          def changelog_section(path, version):
+              """Best-effort extraction of the '## [version] ...' section from
+              a Keep-a-Changelog-style file. Returns '' if the file or that
+              version's heading is not found - callers decide the fallback."""
+              if not os.path.isfile(path):
+                  return ""
+              with open(path, "r", encoding="utf-8") as f:
                   text = f.read()
-              m = re.search(rf"^##\s+\[{re.escape(flow_ver)}\][^\n]*\n(.*?)(?=^##\s+\[|\Z)", text, re.M | re.S)
-              if m:
-                  notes = m.group(1).strip()
-          if not notes:
+              m = re.search(rf"^##\s+\[{re.escape(version)}\][^\n]*\n(.*?)(?=^##\s+\[|\Z)", text, re.M | re.S)
+              return m.group(1).strip() if m else ""
+
+          # CHANGELOG.md: our own fork's changes (this is the primary source).
+          our_notes = changelog_section("CHANGELOG.md", erabous_ver)
+          if not our_notes:
               log = subprocess.check_output(["git", "log", "-n", "10", "--format=- %s (%h)"], text=True).strip()
-              notes = f"### Changes\n{log}"
+              our_notes = f"### Changes\n{log}"
+
+          # ORIGINAL_CHANGELOG.md: the upstream project's own changelog, kept
+          # side-by-side for credit/history. Its version numbering is its own,
+          # so a missing match here just means "nothing to show" - never an
+          # error, and never papered over with our git log.
+          original_notes = changelog_section("ORIGINAL_CHANGELOG.md", erabous_ver)
+
+          notes = f"### Erabous Kernel Changes\n{our_notes}"
+          if original_notes:
+              notes += f"\n\n<details>\n<summary>Original project changelog ({erabous_ver})</summary>\n\n{original_notes}\n\n</details>"
           h = hashlib.sha256()
           with open(out_zip, "rb") as f:
               for chunk in iter(lambda: f.read(65536), b""):
@@ -590,9 +595,10 @@ jobs:
           img_sz = os.path.getsize("out/arch/arm64/boot/Image")
           dtbo_sz = os.path.getsize("out/arch/arm64/boot/dtbo.img")
           ksu = os.environ.get("KSU_COMMIT", "unknown")
-          uts = os.environ.get("EXPECTED_REL", f"5.15.207-Flow-{flow_ver}")
-          apk_dl = f"https://github.com/bagaasadit/Flow-Kernel/releases/download/{flow_ver}/{apk_name}" if apk_path else ""
-          print(f"## Flow Kernel {flow_ver}\n")
+          uts = os.environ.get("EXPECTED_REL", f"5.15.207-Erabous-{erabous_ver}")
+          gh_repo = os.environ["GH_REPOSITORY"]
+          apk_dl = f"https://github.com/{gh_repo}/releases/download/{erabous_ver}/{apk_name}" if apk_path else ""
+          print(f"## Erabous Kernel {erabous_ver}\n")
           print("**Device:** Xiaomi Snapdragon 720G (`miatoll`: `curtana`, `joyeuse`, `excalibur`, `gram`)  ")
           print("**Tested On:** Redmi Note 9 Pro (`joyeuse`, 6 GB / 64 GB) • Project Infinity-X 4.1 Vanilla (Android 17) + BiTGApps Core  ")
           print(f"**Kernel Base:** Linux `4.14.357` (UTS `{uts}`) • **Root / Hiding:** SukiSU-Nova (`{ksu}`) + SUSFS + KPM + NoMount\n")
@@ -619,19 +625,19 @@ jobs:
           print("> **Do Your Own Research — Flash at Your Own Risk.**  ")
           print("> Modifying your device's kernel carries inherent risks. Always back up your `boot`, `dtbo`, and important personal data before flashing. The maintainer assumes no responsibility for bricked devices, data loss, hardware damage, or ROM/banking incompatibilities.")
           PY
-          if gh release view "${FLOW_VER}" >/dev/null 2>&1; then
-            gh release upload "${FLOW_VER}" "${ASSETS[@]}" --clobber
-            gh release edit "${FLOW_VER}" \
-              --title "Flow Kernel ${FLOW_VER}" \
+          if gh release view "${ERABOUS_VER}" >/dev/null 2>&1; then
+            gh release upload "${ERABOUS_VER}" "${ASSETS[@]}" --clobber
+            gh release edit "${ERABOUS_VER}" \
+              --title "Erabous Kernel ${ERABOUS_VER}" \
               --notes-file "$RUNNER_TEMP/RELEASE_NOTES.md" \
               --latest
           else
-            gh release create "${FLOW_VER}" "${ASSETS[@]}" \
+            gh release create "${ERABOUS_VER}" "${ASSETS[@]}" \
               --target "${{ github.sha }}" \
-              --title "Flow Kernel ${FLOW_VER}" \
+              --title "Erabous Kernel ${ERABOUS_VER}" \
               --notes-file "$RUNNER_TEMP/RELEASE_NOTES.md" \
               --latest
           fi
-          gh release view "${FLOW_VER}" --json tagName,name,url,assets \
+          gh release view "${ERABOUS_VER}" --json tagName,name,url,assets \
             -q '.tagName + " | " + .name + " | " + .url + " | " + (.assets | map(.name + " " + (.size|tostring) + "B") | join(", "))'
 
