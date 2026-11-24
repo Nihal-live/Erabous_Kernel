@@ -10,7 +10,7 @@ memory retention, cool thermals, deep-sleep efficiency and fast charging.
 **No placebo tweaks.**
 
 <!-- RELEASE_BADGE_START -->
-<a href="https://github.com/Nihal-live/Erabous_Kernel/releases"><img src="https://img.shields.io/badge/Latest%20Release-v1.0.0-blue?style=flat-square&logo=github&logoColor=white" alt="Latest Release"></a>
+<a href="https://github.com/Nihal-live/Erabous_Kernel/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Latest%20Release-v1.0.0-blue?style=flat-square&logo=github&logoColor=white" alt="Latest Release"></a>
 <!-- RELEASE_BADGE_END -->
 <a href="#supported-devices-miatoll"><img src="https://img.shields.io/badge/Android-11%20to%2017-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android"></a>
 <a href="https://github.com/Nihal-live/Erabous_Kernel/tree/main"><img src="https://img.shields.io/badge/Kernel-4.14.357-FCC624?style=flat-square&logo=linux&logoColor=white" alt="Kernel"></a>
