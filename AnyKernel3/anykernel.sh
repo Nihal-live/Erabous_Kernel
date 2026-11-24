@@ -56,7 +56,8 @@ backup_part() {
 	return 1;
 }
 
-# Timestamped, checksummed backup set with a restore note. Never aborts the flash.
+# Timestamped, checksummed backup of boot + dtbo, kept inside $BACKUP_NAME/ only
+# (nothing is written to the root of internal storage). Never aborts the flash.
 make_backup() {
 	local base free ts p rc n;
 
@@ -83,12 +84,12 @@ make_backup() {
 	mkdir -p "$BK_DIR" 2>/dev/null || { ui_print "  [!] Cannot create backup folder - skipped"; BK_DIR=""; return 1; };
 
 	n=0;
-	for p in boot dtbo vbmeta; do
+	for p in boot dtbo; do
 		backup_part $p; rc=$?;
 		case $rc in
 			0) n=$((n + 1)); ui_print "  • Backing up $p $(printf '%*s' $((14 - ${#p})) '' | tr ' ' '.') OK";;
 			1) ui_print "  [!] Backup of $p failed";;
-			2) [ $p != vbmeta ] && ui_print "  [!] Partition $p not found";;
+			2) ui_print "  [!] Partition $p not found";;
 		esac;
 		[ $p = boot ] && [ $rc != 0 ] && BOOT_BACKUP_FAILED=1;
 	done;
@@ -108,16 +109,11 @@ make_backup() {
 Erabous Kernel backup - $ts
 Restore from a recovery terminal (or root shell) if the new kernel misbehaves:
 
-  dd if=$BK_DIR/boot.img  of=/dev/block/by-name/boot
-  dd if=$BK_DIR/dtbo.img  of=/dev/block/by-name/dtbo
-  dd if=$BK_DIR/vbmeta.img of=/dev/block/by-name/vbmeta   (only if vbmeta.img exists)
+  dd if=$BK_DIR/boot.img of=/dev/block/by-name/boot
+  dd if=$BK_DIR/dtbo.img of=/dev/block/by-name/dtbo
 
 Verify first with:  cd $BK_DIR && sha256sum -c SHA256SUMS
 RESTORE
-
-	# legacy copies, same names older releases used
-	[ -s "$BK_DIR/boot.img" ] && cp -f "$BK_DIR/boot.img" "$base/backup_boot.img" 2>/dev/null;
-	[ -s "$BK_DIR/dtbo.img" ] && cp -f "$BK_DIR/dtbo.img" "$base/backup_dtbo.img" 2>/dev/null;
 
 	# keep only the newest $KEEP_BACKUPS sets
 	ls -1d "$base/$BACKUP_NAME"/*/ 2>/dev/null | sort -r | tail -n +$((KEEP_BACKUPS + 1)) | while read -r old; do
