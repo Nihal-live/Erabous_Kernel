@@ -3,10 +3,33 @@
 All notable changes to Erabous Kernel. A section is added automatically for every release
 (from the commits since the previous one); write your own `## [vX.Y.Z]` section first and it is used as written.
 
+## [Unreleased]
+
+#### 🔧 Changed
+- **KPM disabled by default** (`CONFIG_KPM=n` in `miatoll_defconfig`). Builds no longer compile the KernelPatch wrapper stubs or inject the KernelPatch payload. Root and file-hiding (SukiSU-Nova + SUSFS) are unaffected. Release notes, the README badge/feature table, and CI's verify step now reflect this automatically instead of assuming KPM is always on.
+
 ## [v1.0.0] - 2026-11-24
 
-- First Erabous Kernel release for miatoll (`curtana`, `joyeuse`, `excalibur`, `gram`), Android 11 - 17
-- SukiSU-Nova + SUSFS + KPM, built into the kernel
-- New AnyKernel3 installer: timestamped and checksummed backup of `boot` and `dtbo` (only inside `Erabous-Backup/`), `RESTORE.txt`, install log, last 5 backups kept
-- CI is manual-only and every successful run publishes a release with the zip, SHA-256 checksums, the matching SukiSU-Nova manager APK, and both the kernel and manager changelogs
-- Redesigned README with linked badges, backup/restore guide and troubleshooting
+The first public release of Erabous Kernel for the Xiaomi `miatoll` platform — a from-scratch build combining root, file-hiding, and in-kernel patching into a single, reproducible CI pipeline.
+
+#### 🎉 Highlights
+- First Erabous Kernel release for `miatoll` (`curtana`, `joyeuse`, `excalibur`, `gram`), supporting Android 11 through 17
+- Root and hiding stack built directly into the kernel: **SukiSU-Nova + SUSFS + KPM**, no external patching step required after flashing
+
+#### 📦 Installer
+- New AnyKernel3 installer with a safer flashing flow:
+  - Timestamped, checksummed backup of `boot` and `dtbo`, written only inside `Erabous-Backup/`
+  - Auto-generated `RESTORE.txt` with step-by-step recovery instructions
+  - Full install log written on every flash for easier troubleshooting
+  - Automatic rotation keeping the last 5 backups, so storage use stays bounded
+
+#### 🤖 CI / Release Pipeline
+- CI is manual-only (deliberate, on-demand builds — no surprise publishes on every push)
+- Every successful run automatically publishes a GitHub Release containing:
+  - The kernel flashable zip
+  - SHA-256 checksums for every published artifact
+  - The matching SukiSU-Nova manager APK, pinned to the exact upstream commit the kernel was built against
+  - Both the kernel's own changelog and the upstream manager's changelog, side by side
+
+#### 📝 Documentation
+- Redesigned README: linked release badges, a clearer backup/restore guide, and a dedicated troubleshooting section

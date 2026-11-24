@@ -10,7 +10,7 @@ memory retention, cool thermals, deep-sleep efficiency and fast charging.
 **No placebo tweaks.**
 
 <!-- RELEASE_BADGE_START -->
-<a href="https://github.com/Nihal-live/Erabous_Kernel/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Latest%20Release-v1.0.0-blue?style=flat-square&logo=github&logoColor=white" alt="Latest Release"></a>
+<a href="https://github.com/Nihal-live/Erabous_Kernel/releases"><img src="https://img.shields.io/badge/Latest%20Release-v1.0.0-blue?style=flat-square&logo=github&logoColor=white" alt="Latest Release"></a>
 <!-- RELEASE_BADGE_END -->
 <a href="#supported-devices-miatoll"><img src="https://img.shields.io/badge/Android-11%20to%2017-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android"></a>
 <a href="https://github.com/Nihal-live/Erabous_Kernel/tree/main"><img src="https://img.shields.io/badge/Kernel-4.14.357-FCC624?style=flat-square&logo=linux&logoColor=white" alt="Kernel"></a>
@@ -21,7 +21,6 @@ memory retention, cool thermals, deep-sleep efficiency and fast charging.
 <br>
 <a href="https://github.com/SukiSU-Nova/SukiSU-Nova"><img src="https://img.shields.io/badge/Root-SukiSU--Nova-8A2BE2?style=flat-square" alt="Root"></a>
 <a href="https://gitlab.com/simonpunk/susfs4ksu"><img src="https://img.shields.io/badge/SUSFS-enabled-success?style=flat-square" alt="SUSFS"></a>
-<a href="https://github.com/SukiSU-Ultra/SukiSU-Ultra"><img src="https://img.shields.io/badge/KPM-enabled-success?style=flat-square" alt="KPM"></a>
 <a href="https://github.com/Neutron-Toolchains/clang-build-catalogue"><img src="https://img.shields.io/badge/Toolchain-Neutron%20Clang%20%2B%20Polly-informational?style=flat-square" alt="Toolchain"></a>
 <a href="https://github.com/Nihal-live/Erabous_Kernel/blob/main/COPYING"><img src="https://img.shields.io/badge/License-GPLv2-orange?style=flat-square" alt="License"></a>
 
@@ -49,7 +48,7 @@ memory retention, cool thermals, deep-sleep efficiency and fast charging.
 | 🌡️ **Cool** | Recalibrated `quiet-therm-step` thermals with staged CPU/GPU throttling |
 | 🔋 **Battery** | Deep-sleep and charger IRQ/uevent storm fixes, TEO cpuidle |
 | ⚡ **Charging** | PD / HVDCP 3.5 up to 33 W with PMIC thermal trips |
-| 🔐 **Root** | SukiSU-Nova + SUSFS + KPM (inline hooks) |
+| 🔐 **Root** | SukiSU-Nova + SUSFS (inline hooks) |
 | 💾 **Safe flashing** | Automatic verified backup of `boot` and `dtbo` |
 
 ---
@@ -101,7 +100,7 @@ While the unified `miatoll` build supports all four variants above, all telemetr
 * **Fast Charging:** Unlocked PD / HVDCP3.5 33W charging ceiling with calibrated PMIC charging thermal trips.
 
 ### Root, Networking & Extras
-* **SukiSU-Nova + SUSFS + KPM:** Inline-hooked KernelSU (SukiSU-Nova) with full SUSFS hiding hooks and KPM (KernelPatch module support) intact for banking compatibility.
+* **SukiSU-Nova + SUSFS:** Inline-hooked KernelSU (SukiSU-Nova) with full SUSFS hiding hooks for banking compatibility.
 * **Networking:** `BBRv3` (`CONFIG_DEFAULT_BBR=y`) paired with `fq_codel` (`WESTWOOD` & `CUBIC` also built-in).
 * **Display & Haptics:** KCAL color calibration (`CONFIG_DRM_MSM_KCAL_CTRL=y`), refined AW8624 perceptual gain curve (`0x44`/`0x6C`/`0x74`) + `wf_10` `3300 mV` tuning for firmer Back Gesture feedback, 5s-cached `ram_vbat_comp` voltage compensation, and extended `stop_delay` poll reliability.
 
@@ -127,7 +126,7 @@ Either file can be absent or missing that version's heading; the notes are built
 1. Download `Erabous-Kernel-vX.Y.Z-miatoll-Nova.zip` (and the SukiSU-Nova manager APK, if attached) from the version's page under **[Releases](https://github.com/Nihal-live/Erabous_Kernel/releases)** (verify the SHA-256 checksums if desired).
 2. Flash the kernel zip in a custom recovery (TWRP/OrangeFox) or a Kernel Flasher app (Franco Kernel Manager / Horizon Kernel Flasher).
    * The installer first saves a timestamped backup of your current `boot` and `dtbo` to `/sdcard/Erabous-Backup/<date-time>/`, with `SHA256SUMS`, a `RESTORE.txt` (exact `dd` commands) and the install log. Nothing is written to the root of internal storage, and the newest 5 backups are kept.
-3. Reboot to system and install the **SukiSU-Nova Manager** to manage root access, modules, SUSFS configuration, and KPM.
+3. Reboot to system and install the **SukiSU-Nova Manager** to manage root access, modules, and SUSFS configuration.
 
 ---
 
@@ -150,12 +149,6 @@ dd if=/sdcard/Erabous-Backup/<date-time>/dtbo.img of=/dev/block/by-name/dtbo
 <summary><b>Bootloop or black screen after flashing</b></summary>
 
 Boot to recovery and restore the backup above, or flash your ROM's stock `boot.img`/`dtbo.img` again. Attach `install.log` from the backup folder when reporting an issue.
-</details>
-
-<details>
-<summary><b>KPM shows as unavailable in the manager</b></summary>
-
-Make sure you installed the manager that matches the kernel's SukiSU-Nova version (the release page lists the commit), and that you flashed a release built with KPM enabled.
 </details>
 
 <details>
