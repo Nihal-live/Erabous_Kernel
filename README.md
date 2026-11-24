@@ -2,8 +2,16 @@
 
 A tuned, stability-focused Linux kernel for Qualcomm Snapdragon 720G (`miatoll` / `SM7125`) devices — engineered around real telemetry to maximize sustained responsiveness, true multitasking memory retention, cool thermals, deep-sleep efficiency, and fast charging without placebo tweaks.
 
-[![Releases](https://img.shields.io/github/v/release/Nihal-live/Erabous_Kernel?label=Latest%20Release&style=flat-square)](https://github.com/Nihal-live/Erabous_Kernel/releases)
-[![Build Status](https://img.shields.io/github/actions/workflow/status/Nihal-live/Erabous_Kernel/build-kernel.yml?branch=main&label=CI%20Build&style=flat-square)](https://github.com/Nihal-live/Erabous_Kernel/actions/workflows/build-kernel.yml)
+<!-- RELEASE_BADGE_START -->[![Latest Release](https://img.shields.io/badge/Latest%20Release-v1.0.0-blue?style=flat-square)](https://github.com/Nihal-live/Erabous_Kernel/releases)<!-- RELEASE_BADGE_END -->
+[![Build](https://img.shields.io/badge/Build-GitHub%20Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)](https://github.com/Nihal-live/Erabous_Kernel/actions/workflows/build-kernel.yml)
+
+<!--
+  These are static badges on purpose: shields.io cannot read a PRIVATE repo, so the
+  dynamic /github/v/release and /actions/workflow/status badges show "repo not found".
+  The release badge is rewritten automatically by the workflow after each release.
+  If the repo is made public, you can switch back to:
+  https://img.shields.io/github/v/release/Nihal-live/Erabous_Kernel?label=Latest%20Release&style=flat-square
+-->
 
 ---
 
@@ -65,7 +73,7 @@ While the unified `miatoll` build supports all four variants above, all telemetr
 Every release version has its own dedicated release page containing the flashable kernel zip, matching **SukiSU-Nova Manager APK**, SHA-256 checksums, and per-version changelog:
 
 * **All Releases (Per-Version):** 👉 **[GitHub Releases](https://github.com/Nihal-live/Erabous_Kernel/releases)**
-* **SukiSU-Nova Manager APK:** attached to each [release](https://github.com/Nihal-live/Erabous_Kernel/releases) page when configured (see `NOVA_APK_URL` in the workflow).
+* **SukiSU-Nova Manager APK:** attached to a release when you tick **release_manager_apk** (or paste a URL in **manager_apk_url**) while running the workflow.
 
 Each release page's notes are assembled from two files, matched by version heading (`## [vX.Y.Z]`):
 * **`CHANGELOG.md`** — this fork's own changes, shown first.
@@ -79,7 +87,7 @@ Either file can be absent or missing that version's heading; the notes are built
 
 1. Download `Erabous-Kernel-vX.Y.Z-miatoll-Nova.zip` (and the SukiSU-Nova manager APK, if attached) from the version's page under **[Releases](https://github.com/Nihal-live/Erabous_Kernel/releases)** (verify the SHA-256 checksums if desired).
 2. Flash the kernel zip in a custom recovery (TWRP/OrangeFox) or a Kernel Flasher app (Franco Kernel Manager / Horizon Kernel Flasher).
-   * AnyKernel3 automatically backs up your current `boot` and `dtbo` images to `/sdcard/backup_boot.img` and `/sdcard/backup_dtbo.img` before flashing.
+   * The installer first saves a timestamped backup of your current `boot`, `dtbo` and `vbmeta` to `/sdcard/Erabous-Backup/<date-time>/`, with `SHA256SUMS`, a `RESTORE.txt` (exact `dd` commands) and the install log. The newest 5 backups are kept, and the latest `boot`/`dtbo` are also copied to `/sdcard/backup_boot.img` and `/sdcard/backup_dtbo.img` as before.
 3. Reboot to system and install the **SukiSU-Nova Manager** to manage root access, modules, SUSFS configuration, and KPM.
 
 ---
