@@ -35,12 +35,12 @@ on:
         required: false
         default: ""
       release_manager_apk:
-        description: "Attach the SukiSU-Nova manager APK to the release"
+        description: "Attach the manager APK that matches this kernel's SukiSU-Nova commit"
         type: boolean
         required: false
-        default: false
+        default: true
       manager_apk_url:
-        description: "Manager APK direct URL; empty = latest APK from the SukiSU-Nova releases"
+        description: "Override: direct URL of a manager APK (empty = pick the matching upstream release)"
         required: false
         default: ""
       manager_apk_sha256:
@@ -70,13 +70,14 @@ env:
   # KPM: empty means build.sh uses its built-in download URLs
   KPM_PATCH_URL: ${{ github.event.inputs.kpm_patch_url || '' }}
   # SukiSU-Nova manager APK, controlled by the run inputs above:
-  #   release_manager_apk=true            -> attach it (URL given, else latest upstream APK)
-  #   manager_apk_url set                 -> attach that exact APK (even if the box is off)
-  #   both off/empty                      -> kernel zip only
+  #   manager_apk_url set                 -> attach that exact APK (override)
+  #   release_manager_apk=true (default)  -> attach the upstream APK that matches the
+  #                                          SukiSU-Nova commit this kernel was built from
+  #   box off and no URL                  -> kernel zip only
   NOVA_APK_NAME: SukiSU-Nova-Manager.apk
   NOVA_APK_URL: ${{ github.event.inputs.manager_apk_url || '' }}
   NOVA_APK_SHA256: ${{ github.event.inputs.manager_apk_sha256 || '' }}
-  RELEASE_MANAGER_APK: ${{ github.event.inputs.release_manager_apk || 'false' }}
+  RELEASE_MANAGER_APK: ${{ github.event.inputs.release_manager_apk || 'true' }}
   NOVA_APK_UPSTREAM: SukiSU-Nova/SukiSU-Nova
 
 jobs:
@@ -544,6 +545,125 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      # Make sure CHANGELOG.md has a section for this version BEFORE the release
+      # notes are built, so the release page and the file always agree.
+      #   * a "## [vX.Y.Z]" section you wrote yourself is never touched;
+      #   * otherwise one is generated from the commits since the previous release
+      #     (GitHub compare API, so the shallow checkout is fine).
+      # The file is committed back in the "Update README badge & CHANGELOG" step.
+      - name: Update CHANGELOG.md for this version
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - << 'PY'
+          import datetime, os, re, subprocess
+          ver = os.environ["ERABOUS_VER"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          path = "CHANGELOG.md"
+          text = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
+          if re.search(rf"^##\s+\[{re.escape(ver)}\]", text, re.M):
+              print(f"CHANGELOG.md already has a section for {ver}; leaving it as written")
+              raise SystemExit(0)
+
+          def gh(*args):
+              r = subprocess.run(["gh", *args], capture_output=True, text=True)
+              return r.stdout if r.returncode == 0 else ""
+
+          prev = ""
+          for t in gh("release", "list", "--limit", "10", "--json", "tagName", "-q", ".[].tagName").split():
+              if t != ver:
+                  prev = t
+                  break
+          rows = []
+          if prev:
+              out = gh("api", f"repos/{repo}/compare/{prev}...{sha}", "--jq",
+                       '.commits[] | [.sha[0:7], (.commit.message | split("\n")[0])] | @tsv')
+              rows = [l.split("\t", 1) for l in out.splitlines() if "\t" in l][::-1]  # newest first
+          if not rows:
+              out = gh("api", f"repos/{repo}/commits?per_page=15", "--jq",
+                       '.[] | [.sha[0:7], (.commit.message | split("\n")[0])] | @tsv')
+              rows = [l.split("\t", 1) for l in out.splitlines() if "\t" in l]
+          skip = ("merge ", "build-logs", "docs: release")
+          lines = [f"- {s.strip()} ({h})" for h, s in rows
+                   if not s.lower().startswith(skip) and "[skip ci]" not in s]
+          if not lines:
+              lines = ["- Release build"]
+          section = f"## [{ver}] - {datetime.date.today().isoformat()}\n\n" + "\n".join(lines) + "\n\n"
+          if not text.strip():
+              text = ("# Changelog\n\nAll notable changes to Erabous Kernel. "
+                      "A section is added automatically for every release.\n\n") + section
+          else:
+              m = re.search(r"^##\s+\[", text, re.M)
+              text = (text[:m.start()] + section + text[m.start():]) if m else text.rstrip() + "\n\n" + section
+          open(path, "w", encoding="utf-8").write(text)
+          print(f"CHANGELOG.md: added section for {ver} ({len(lines)} entries, since {prev or 'recent history'})")
+          PY
+
+      # Find the upstream SukiSU-Nova manager APK that belongs to the commit this
+      # kernel was built from (KernelSU/ is the pinned checkout):
+      #   1. earliest upstream release that contains the pinned commit;
+      #   2. else earliest release published after that commit's date;
+      #   3. else the newest release (with a warning).
+      # Skipped when manager_apk_url is given or the checkbox is off. Non-fatal.
+      - name: Resolve matching manager APK
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [ -z "${NOVA_APK_URL:-}" ] && [ "${RELEASE_MANAGER_APK:-true}" = "true" ] || { echo "manager APK auto-pick not needed"; exit 0; }
+          python3 - << 'PY'
+          import json, os, subprocess
+          up = os.environ["NOVA_APK_UPSTREAM"]
+
+          def gh(*args):
+              r = subprocess.run(["gh", *args], capture_output=True, text=True)
+              return r.stdout.strip() if r.returncode == 0 else ""
+
+          pinned = subprocess.check_output(["git", "-C", "KernelSU", "rev-parse", "HEAD"], text=True).strip()
+          pin_date = gh("api", f"repos/{up}/commits/{pinned}", "--jq", ".commit.committer.date")
+          cands = []
+          for r in json.loads(gh("api", f"repos/{up}/releases?per_page=50") or "[]"):
+              if r.get("draft"):
+                  continue
+              apks = [a for a in r.get("assets", [])
+                      if a["name"].endswith(".apk") and "debug" not in a["name"].lower()]
+              if apks:
+                  cands.append((r["published_at"], r["tag_name"], apks[0]["browser_download_url"],
+                                r.get("body") or "", r.get("html_url") or ""))
+          cands.sort()  # oldest first
+
+          choice, how = None, ""
+          for pub, tag, url, body, page in cands:
+              st = gh("api", f"repos/{up}/compare/{pinned}...{tag}", "--jq", ".status")
+              if st in ("ahead", "identical"):
+                  choice, how = (tag, url, body, page), "first upstream release that contains the pinned commit"
+                  break
+          if not choice and pin_date:
+              for pub, tag, url, body, page in cands:
+                  if pub >= pin_date:
+                      choice, how = (tag, url, body, page), "first upstream release published after the pinned commit"
+                      break
+          if not choice and cands:
+              choice, how = tuple(cands[-1][1:]), "newest upstream release (none matched the pinned commit)"
+              print("::warning::No upstream release contains the pinned SukiSU-Nova commit; using the newest APK. Check that the manager works with the kernel.")
+          if not choice:
+              print("::warning::No manager APK found upstream; paste a direct URL in manager_apk_url. Releasing the kernel zip only.")
+              raise SystemExit(0)
+
+          tag, url, body, page = choice
+          # Upstream's release notes for that manager version, for our release page.
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "MANAGER_CHANGELOG.md"), "w", encoding="utf-8") as f:
+              f.write(f"{tag}\n{page}\n{body}")
+          note = f"APK from upstream release `{tag}` ({how}); kernel built from SukiSU-Nova `{pinned[:7]}`."
+          print(f"Manager APK: {tag} -> {url}\n{note}")
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"MGR_URL={url}\nMGR_TAG={tag}\nMGR_NOTE={note}\n")
+          PY
+
       # Publish the Erabous Kernel Nova zip (and the manager APK, if configured) on a per-version GitHub Release page.
       # Manual-only trigger (see `on:` above) means every run here was a deliberate
       # "build this" decision, so every successful run publishes - no branch gate.
@@ -559,17 +679,12 @@ jobs:
           cp "$SRC" "$OUT"
           APK_PATH=""
           ASSETS=("$OUT")
-          # Toggle on but no URL given: take the newest non-debug .apk from the
-          # upstream SukiSU-Nova release. Non-fatal: no APK just means zip only.
-          if [ "${RELEASE_MANAGER_APK:-false}" = "true" ] && [ -z "${NOVA_APK_URL:-}" ]; then
-            NOVA_APK_URL=$(gh release view --repo "${NOVA_APK_UPSTREAM}" --json assets \
-              -q '[.assets[] | select(.name | endswith(".apk")) | select(.name | test("debug") | not) | .browser_download_url][0] // empty' 2>/dev/null || true)
-            if [ -n "$NOVA_APK_URL" ]; then
-              echo "Manager APK auto-detected: $NOVA_APK_URL"
-            else
-              echo "::warning::release_manager_apk is on but no APK was found upstream; paste a direct URL in manager_apk_url. Releasing the kernel zip only."
-            fi
+          # Manual override wins; otherwise use the APK matched in the previous step.
+          if [ -z "${NOVA_APK_URL:-}" ] && [ -n "${MGR_URL:-}" ]; then
+            NOVA_APK_URL="$MGR_URL"
+            NOVA_APK_NAME="SukiSU-Nova-Manager-${MGR_TAG}.apk"
           fi
+          export NOVA_APK_NAME
           if [ -n "${NOVA_APK_URL:-}" ]; then
             APK_PATH="$RUNNER_TEMP/${NOVA_APK_NAME}"
             curl -fL --retry 3 --retry-delay 3 -o "$APK_PATH" "${NOVA_APK_URL}"
@@ -610,9 +725,23 @@ jobs:
           # error, and never papered over with our git log.
           original_notes = changelog_section("ORIGINAL_CHANGELOG.md", erabous_ver)
 
-          notes = f"### Erabous Kernel Changes\n{our_notes}"
+          notes = f"### Kernel Changelog ({erabous_ver})\n{our_notes}"
           if original_notes:
               notes += f"\n\n<details>\n<summary>Original project changelog ({erabous_ver})</summary>\n\n{original_notes}\n\n</details>"
+          # Manager changelog: upstream's notes for the manager release we attach.
+          mgr_notes = ""
+          mgr_file = os.path.join(os.environ.get("RUNNER_TEMP", ""), "MANAGER_CHANGELOG.md")
+          if apk_path and os.path.isfile(mgr_file):
+              mtag, mpage, mbody = (open(mgr_file, encoding="utf-8").read().split("\n", 2) + ["", ""])[:3]
+              mbody = re.sub(r"^#{1,6}\s*(.+)$", r"**\1**", mbody.strip(), flags=re.M)
+              if len(mbody) > 4000:
+                  mbody = mbody[:4000].rsplit("\n", 1)[0] + f"\n\n… [full notes]({mpage})"
+              if mbody:
+                  mgr_notes = f"### Manager Changelog (SukiSU-Nova {mtag})\n{mbody}"
+                  if mpage:
+                      mgr_notes += f"\n\n[Upstream release page]({mpage})"
+          if mgr_notes:
+              notes += "\n\n" + mgr_notes
           h = hashlib.sha256()
           with open(out_zip, "rb") as f:
               for chunk in iter(lambda: f.read(65536), b""):
@@ -635,7 +764,10 @@ jobs:
           print("### Root Manager (SukiSU-Nova)")
           if apk_path:
               print("This kernel ships with **SukiSU-Nova** (KernelSU + SUSFS + KPM). Install the matching manager APK below to manage root access, modules and KPM:")
-              print(f"* **Download SukiSU-Nova Manager:** [{apk_name}]({apk_dl})\n")
+              print(f"* **Download SukiSU-Nova Manager:** [{apk_name}]({apk_dl})")
+              if os.environ.get("MGR_NOTE"):
+                  print(f"* {os.environ['MGR_NOTE']}")
+              print()
           else:
               print("This kernel ships with **SukiSU-Nova** (KernelSU + SUSFS + KPM). Install the SukiSU-Nova manager from its official release page to manage root access, modules and KPM.\n")
           print("### Build Info & Checksum")
@@ -669,10 +801,10 @@ jobs:
           gh release view "${ERABOUS_VER}" --json tagName,name,url,assets \
             -q '.tagName + " | " + .name + " | " + .url + " | " + (.assets | map(.name + " " + (.size|tostring) + "B") | join(", "))'
 
-      # Keep the README "Latest Release" badge in sync. The badge is a static
+      # Keep the README "Latest Release" badge and CHANGELOG.md in sync. The badge is a static
       # shields.io badge (dynamic ones cannot read a private repo), so it has to
       # be rewritten here. Non-fatal: the release is already published.
-      - name: Update README release badge
+      - name: Update README badge & CHANGELOG
         if: success()
         continue-on-error: true
         run: |
@@ -691,13 +823,14 @@ jobs:
               raise SystemExit("README release badge markers not found")
           open("README.md", "w", encoding="utf-8").write(new)
           PY
-          if git diff --quiet -- README.md; then
-            echo "README badge already up to date"
-            exit 0
-          fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add README.md
-          git commit -q -m "docs: release badge -> ${ERABOUS_VER} [skip ci]"
+          [ -f CHANGELOG.md ] && git add CHANGELOG.md
+          if git diff --cached --quiet; then
+            echo "README badge and CHANGELOG already up to date"
+            exit 0
+          fi
+          git commit -q -m "docs: release ${ERABOUS_VER} (badge + changelog) [skip ci]"
           git push origin "HEAD:${{ github.ref_name }}"
 
