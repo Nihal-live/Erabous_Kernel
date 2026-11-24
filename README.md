@@ -50,7 +50,7 @@ memory retention, cool thermals, deep-sleep efficiency and fast charging.
 | 🔋 **Battery** | Deep-sleep and charger IRQ/uevent storm fixes, TEO cpuidle |
 | ⚡ **Charging** | PD / HVDCP 3.5 up to 33 W with PMIC thermal trips |
 | 🔐 **Root** | SukiSU-Nova + SUSFS + KPM (inline hooks) |
-| 💾 **Safe flashing** | Automatic verified backup of `boot`, `dtbo`, `vbmeta` |
+| 💾 **Safe flashing** | Automatic verified backup of `boot` and `dtbo` |
 
 ---
 
@@ -126,14 +126,14 @@ Either file can be absent or missing that version's heading; the notes are built
 
 1. Download `Erabous-Kernel-vX.Y.Z-miatoll-Nova.zip` (and the SukiSU-Nova manager APK, if attached) from the version's page under **[Releases](https://github.com/Nihal-live/Erabous_Kernel/releases)** (verify the SHA-256 checksums if desired).
 2. Flash the kernel zip in a custom recovery (TWRP/OrangeFox) or a Kernel Flasher app (Franco Kernel Manager / Horizon Kernel Flasher).
-   * The installer first saves a timestamped backup of your current `boot`, `dtbo` and `vbmeta` to `/sdcard/Erabous-Backup/<date-time>/`, with `SHA256SUMS`, a `RESTORE.txt` (exact `dd` commands) and the install log. The newest 5 backups are kept, and the latest `boot`/`dtbo` are also copied to `/sdcard/backup_boot.img` and `/sdcard/backup_dtbo.img` as before.
+   * The installer first saves a timestamped backup of your current `boot` and `dtbo` to `/sdcard/Erabous-Backup/<date-time>/`, with `SHA256SUMS`, a `RESTORE.txt` (exact `dd` commands) and the install log. Nothing is written to the root of internal storage, and the newest 5 backups are kept.
 3. Reboot to system and install the **SukiSU-Nova Manager** to manage root access, modules, SUSFS configuration, and KPM.
 
 ---
 
 ## Backup & Restore
 
-Every flash first saves your current images to `/sdcard/Erabous-Backup/<date-time>/` (`boot.img`, `dtbo.img`, `vbmeta.img` when present) together with `SHA256SUMS`, `RESTORE.txt` and the install log. The newest 5 sets are kept.
+Every flash first saves your current images to `/sdcard/Erabous-Backup/<date-time>/` (`boot.img`, `dtbo.img`) together with `SHA256SUMS`, `RESTORE.txt` and the install log. The newest 5 sets are kept.
 
 To go back, boot to recovery (or a root shell) and run the commands from that folder's `RESTORE.txt`, for example:
 
