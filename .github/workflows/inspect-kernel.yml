@@ -38,6 +38,18 @@ jobs:
             echo '```'
           } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: set_memory details
+        run: |
+          {
+            echo "## set_memory details"; echo '```'
+            echo "--- asm-generic/set_memory.h"; cat include/asm-generic/set_memory.h 2>&1 | head -40
+            echo "--- arm64 Kbuild"; grep -n "set_memory" arch/arm64/include/asm/Kbuild include/asm-generic/Kbuild* 2>&1
+            echo "--- cacheflush.h around 160-175"; sed -n '160,175p' arch/arm64/include/asm/cacheflush.h
+            echo "--- pageattr.c 95-150"; sed -n '95,150p' arch/arm64/mm/pageattr.c
+            echo "--- KPM calls"; grep -rnE "set_memory_[a-z_]+|set_direct_map|module_alloc|vmalloc_exec" KernelSU/kernel/extension/kpm* | grep -v "#include" | head -30
+            echo '```'
+          } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: KPM config and sources
         continue-on-error: true
         run: |
