@@ -12,6 +12,9 @@ jobs:
   inspect:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash {0}   # no -e: a grep with no match must not abort the step
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -43,7 +46,7 @@ jobs:
             echo "## KPM config"; echo '```'
             grep -nE "KPM|KALLSYMS|LOCALVERSION|CFI|STRICT_KERNEL_RWX|STRICT_MODULE_RWX|RANDOMIZE_BASE|KSU" "$D"
             echo "--- kp_syswrap"; ls -l arch/arm64/kernel/kp_syswrap.c 2>&1
-            echo "--- KernelSU kpm dir"; ls KernelSU/kernel/kpm 2>&1 | head -30
+            echo "--- KPM sources"; grep -rlE "CONFIG_KPM|kpm_" KernelSU drivers/kernelsu 2>/dev/null | head -20
             echo "--- build.sh banner/patch lines"; grep -n "banner\|patch_linux\|5.15" build.sh | head -30
             echo '```'
           } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
