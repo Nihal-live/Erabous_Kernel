@@ -34,6 +34,10 @@ on:
         description: "KPM patch tool (patch_linux) URL; empty = build.sh defaults"
         required: false
         default: ""
+      kpm_patch:
+        description: "Run the KPM patch_linux step (1 = run, 0 = skip, for bootloop bisect)"
+        required: false
+        default: "1"
       release_manager_apk:
         description: "Attach the manager APK that matches this kernel's SukiSU-Nova commit"
         type: boolean
@@ -73,6 +77,7 @@ env:
   KBUILD_BUILD_HOST: builder
   # KPM: empty means build.sh uses its built-in download URLs
   KPM_PATCH_URL: ${{ github.event.inputs.kpm_patch_url || '' }}
+  KPM_PATCH: ${{ github.event.inputs.kpm_patch || '1' }}
   # SukiSU-Nova manager APK, controlled by the run inputs above:
   #   manager_apk_url set                 -> attach that exact APK (override)
   #   release_manager_apk=true (default)  -> attach the upstream APK that matches the
@@ -407,7 +412,9 @@ jobs:
             done
             UNP=out/arch/arm64/boot/Image.unpatched
             IMG=out/arch/arm64/boot/Image
-            if [ -f "$UNP" ] && [ "$(stat -c%s "$IMG")" -gt "$(stat -c%s "$UNP")" ] && ! cmp -s "$UNP" "$IMG"; then
+            if [ "${KPM_PATCH:-1}" = "0" ]; then
+              echo "  --   KPM_PATCH=0, payload check skipped"
+            elif [ -f "$UNP" ] && [ "$(stat -c%s "$IMG")" -gt "$(stat -c%s "$UNP")" ] && ! cmp -s "$UNP" "$IMG"; then
               echo "  ok   KernelPatch payload injected ($(stat -c%s "$UNP") -> $(stat -c%s "$IMG") bytes)"
             else
               echo "::error::Image has no KernelPatch payload; KPM will show unavailable"
