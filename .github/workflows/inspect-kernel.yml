@@ -1,0 +1,56 @@
+# Quick source checks for the Erabous kernel. No compile, takes about a minute.
+# Result is in the run's step summary.
+name: Erabous Inspect
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up SukiSU-Nova
+        continue-on-error: true
+        run: bash scripts/ksu-nova-erabous-setup.sh
+
+      - name: set_memory support
+        continue-on-error: true
+        run: |
+          {
+            echo "## set_memory check"; echo '```'
+            ls -l arch/arm64/include/asm/set_memory.h include/linux/set_memory.h 2>&1
+            echo "--- cacheflush.h"; grep -n "set_memory" arch/arm64/include/asm/cacheflush.h
+            echo "--- asm/set_memory.h"; cat arch/arm64/include/asm/set_memory.h 2>&1 | head -40
+            echo "--- linux/set_memory.h"; cat include/linux/set_memory.h 2>&1 | head -60
+            echo "--- pageattr.c"; grep -n "set_memory\|EXPORT_SYMBOL\|^int \|^static int " arch/arm64/mm/pageattr.c
+            echo "--- ARCH_HAS_SET_MEMORY"; grep -rn "ARCH_HAS_SET_MEMORY" arch/arm64/Kconfig arch/Kconfig
+            echo "--- KPM users of set_memory"; grep -rn "set_memory" drivers/kernelsu KernelSU/kernel 2>/dev/null | head -30
+            echo '```'
+          } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: KPM config and sources
+        continue-on-error: true
+        run: |
+          D=arch/arm64/configs/vendor/xiaomi/miatoll_defconfig
+          {
+            echo "## KPM config"; echo '```'
+            grep -nE "KPM|KALLSYMS|LOCALVERSION|CFI|STRICT_KERNEL_RWX|STRICT_MODULE_RWX|RANDOMIZE_BASE|KSU" "$D"
+            echo "--- kp_syswrap"; ls -l arch/arm64/kernel/kp_syswrap.c 2>&1
+            echo "--- KernelSU kpm dir"; ls KernelSU/kernel/kpm 2>&1 | head -30
+            echo "--- build.sh banner/patch lines"; grep -n "banner\|patch_linux\|5.15" build.sh | head -30
+            echo '```'
+          } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: patch_linux info
+        continue-on-error: true
+        run: |
+          curl -fL --retry 3 -o pl https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU_patch/refs/heads/main/kpm/patch_linux
+          chmod +x pl
+          { echo "## patch_linux"; echo '```'; file pl; sha256sum pl; ./pl -v 2>&1 | head -10; echo '```'; } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
