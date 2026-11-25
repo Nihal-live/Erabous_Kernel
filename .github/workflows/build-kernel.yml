@@ -388,16 +388,23 @@ jobs:
             echo "CUSTOM_APK_NAME=SukiSU-Nova-Manager-custom.apk"
           } >> "$GITHUB_ENV"
 
-          # 2) Also rewrite the default in the file (anchored to the variable
-          #    definition so the -DEXPECTED_* compiler flags are left alone).
-          for f in KernelSU/kernel/Kbuild KernelSU/kernel/Makefile; do
-            [ -f "$f" ] || continue
-            echo "--- $f before ---"; grep -nE "^[[:space:]]*(KSU_)?EXPECTED_(SIZE|HASH)[[:space:]]*[:+?]?=" "$f" || true
-            sed -i -E \
-              -e "s/^([[:space:]]*(KSU_)?EXPECTED_SIZE[[:space:]]*[:+?]?=[[:space:]]*).*/\1${SIZE}/" \
-              -e "s/^([[:space:]]*(KSU_)?EXPECTED_HASH[[:space:]]*[:+?]?=[[:space:]]*).*/\1${HASH}/" "$f"
-            echo "--- $f after ---";  grep -nE "^[[:space:]]*(KSU_)?EXPECTED_(SIZE|HASH)[[:space:]]*[:+?]?=" "$f" || true
-          done
+          # 2) This SukiSU-Nova keeps its trusted keys in a hardcoded table
+          #    (apk_sign_keys[] in apk_sign.c), not in Makefile variables, so add
+          #    the custom APK's key to that table.
+          F=KernelSU/kernel/manager/apk_sign.c
+          [ -f "$F" ] || { echo "::error::$F not found"; exit 1; }
+          python3 - "$F" "$SIZE" "$HASH" <<'PY'
+          import sys
+          p, size, h = sys.argv[1:]
+          s = open(p).read()
+          m = "apk_sign_keys[] = {"
+          assert m in s, "apk_sign_keys table not found"
+          if h not in s:
+              s = s.replace(m, m + '\n    { %s, "%s" }, // custom manager' % (size, h), 1)
+          open(p, "w").write(s)
+          PY
+          grep -n -A3 "apk_sign_keys\[\] =" "$F"
+          grep -q "$HASH" "$F" || { echo "::error::custom key was not added to $F"; exit 1; }
           {
             echo "### Custom manager pinned"
             echo "- APK: \`$(basename "$APK")\`"
@@ -414,20 +421,16 @@ jobs:
           # and skips the clone above because KernelSU/.git already exists
           ./build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
 
-      # The driver prints the signature it was compiled with; confirm it is the pinned one.
+      # Confirm the custom key is in the driver's trusted-key table that was compiled.
       - name: Verify manager signature pin
         if: env.CUSTOM_MANAGER_SIG == 'true'
         run: |
           set -euo pipefail
-          grep -iE "manager signature (size|hash)" "$RUNNER_TEMP/build.log" | sort -u || true
-          if grep -qiE "manager signature size" "$RUNNER_TEMP/build.log"; then
-            grep -qiE "manager signature size: *${KSU_EXPECTED_SIZE}\b" "$RUNNER_TEMP/build.log" \
-              && grep -qiE "manager signature hash: *${KSU_EXPECTED_HASH}" "$RUNNER_TEMP/build.log" \
-              || { echo "::error::Kernel was built with a different manager signature than the custom APK's"; exit 1; }
-            echo "Manager signature pin confirmed in build log"
-          else
-            echo "::warning::Build log has no 'manager signature' lines; could not confirm the pin. Check the Pin step output."
-          fi
+          F=KernelSU/kernel/manager/apk_sign.c
+          grep -n -A3 "apk_sign_keys\[\] =" "$F"
+          grep -qi "${KSU_EXPECTED_HASH}" "$F" \
+            || { echo "::error::Custom manager key missing from $F"; exit 1; }
+          echo "Manager signature pin confirmed in apk_sign.c"
 
       # Diagnostics: ask patch_linux what it sees in the built Image (version,
       # kallsyms, banner). Read-only, never fails the run. Output: step summary
