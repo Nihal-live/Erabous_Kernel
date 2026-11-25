@@ -43,12 +43,25 @@ on:
         type: boolean
         required: false
         default: true
+      custom_manager:
+        description: "Custom manager: build the kernel to trust a manager APK of your choice (signing key read from the APK automatically). Off = driver default + matching upstream APK"
+        type: boolean
+        required: false
+        default: false
+      custom_manager_source:
+        description: "Where the custom manager APK comes from (used only when custom_manager is on): kernel-tree = APK committed in manager/, link = manager_apk_url"
+        type: choice
+        required: false
+        default: kernel-tree
+        options:
+          - kernel-tree
+          - link
       manager_apk_url:
-        description: "Override: direct URL of a manager APK (empty = pick the matching upstream release)"
+        description: "Direct URL of the manager APK (used when custom_manager is on and source = link)"
         required: false
         default: ""
       manager_apk_sha256:
-        description: "Optional SHA-256 of the manager APK (verified if set)"
+        description: "Optional SHA-256 of the downloaded manager APK (link source only; verified if set)"
         required: false
         default: ""
       version_name:
@@ -79,15 +92,24 @@ env:
   KPM_PATCH_URL: ${{ github.event.inputs.kpm_patch_url || '' }}
   KPM_PATCH: ${{ github.event.inputs.kpm_patch || '1' }}
   # SukiSU-Nova manager APK, controlled by the run inputs above:
-  #   manager_apk_url set                 -> attach that exact APK (override)
+  #   custom_manager on                   -> attach that exact APK; the kernel is pinned to its key
   #   release_manager_apk=true (default)  -> attach the upstream APK that matches the
   #                                          SukiSU-Nova commit this kernel was built from
   #   box off and no URL                  -> kernel zip only
   NOVA_APK_NAME: SukiSU-Nova-Manager.apk
-  NOVA_APK_URL: ${{ github.event.inputs.manager_apk_url || '' }}
-  NOVA_APK_SHA256: ${{ github.event.inputs.manager_apk_sha256 || '' }}
+  # NOVA_APK_URL/SHA256 are only set for custom_manager + source=link
+  NOVA_APK_URL: ${{ (github.event.inputs.custom_manager == 'true' && github.event.inputs.custom_manager_source == 'link') && github.event.inputs.manager_apk_url || '' }}
+  NOVA_APK_SHA256: ${{ (github.event.inputs.custom_manager == 'true' && github.event.inputs.custom_manager_source == 'link') && github.event.inputs.manager_apk_sha256 || '' }}
+  CUSTOM_MANAGER: ${{ github.event.inputs.custom_manager || 'false' }}
+  CUSTOM_MANAGER_SOURCE: ${{ github.event.inputs.custom_manager_source || 'kernel-tree' }}
   RELEASE_MANAGER_APK: ${{ github.event.inputs.release_manager_apk || 'true' }}
   NOVA_APK_UPSTREAM: SukiSU-Nova/SukiSU-Nova
+  # Custom manager (checkbox custom_manager + dropdown custom_manager_source):
+  #   kernel-tree -> an *.apk committed in manager/ in the kernel tree
+  #   link        -> manager_apk_url
+  # The "Pin manager signature" step reads that APK's signing cert and builds the
+  # kernel to trust it. Checkbox off = driver defaults, upstream APK attached.
+  MANAGER_APK_DIR: manager
 
 jobs:
   build:
@@ -262,6 +284,107 @@ jobs:
             echo "::error::drivers/kernelsu is not a usable symlink to ../KernelSU/kernel"
             exit 1
           }
+      - name: Pin manager signature to a custom APK
+        run: |
+          set -euo pipefail
+          if [ "${CUSTOM_MANAGER:-false}" != "true" ]; then
+            echo "custom_manager is off; kernel keeps the driver's default signature."
+            exit 0
+          fi
+          case "${CUSTOM_MANAGER_SOURCE:-kernel-tree}" in
+            link)
+              [ -n "${NOVA_APK_URL:-}" ] || { echo "::error::custom_manager source is 'link' but manager_apk_url is empty"; exit 1; }
+              APK="$RUNNER_TEMP/custom-manager.apk"
+              curl -fL --retry 3 --retry-delay 3 -o "$APK" "$NOVA_APK_URL"
+              if [ -n "${NOVA_APK_SHA256:-}" ]; then
+                echo "${NOVA_APK_SHA256}  ${APK}" | sha256sum -c -
+              fi
+              echo "Custom manager APK: link"
+              ;;
+            kernel-tree)
+              compgen -G "${MANAGER_APK_DIR}/*.apk" >/dev/null \
+                || { echo "::error::custom_manager source is 'kernel-tree' but there is no *.apk in ${MANAGER_APK_DIR}/ (commit one there)"; exit 1; }
+              APK="$(ls -1 ${MANAGER_APK_DIR}/*.apk | sort | tail -n1)"
+              [ "$(ls -1 ${MANAGER_APK_DIR}/*.apk | wc -l)" -gt 1 ] && echo "::warning::Several APKs in ${MANAGER_APK_DIR}/; using $APK"
+              echo "Custom manager APK: $APK (from the kernel tree)"
+              ;;
+            *)
+              echo "::error::unknown custom_manager_source '${CUSTOM_MANAGER_SOURCE}'"; exit 1 ;;
+          esac
+
+          # Signing cert = first certificate of the first signer (what the kernel hashes).
+          read -r SIZE HASH < <(python3 - "$APK" << 'PY'
+          import sys, struct, hashlib, subprocess, zipfile
+
+          def v2v3_cert(path):
+              d = open(path, "rb").read()
+              i = d.rfind(b"PK\x05\x06")
+              cd = struct.unpack("<I", d[i + 16:i + 20])[0]
+              if d[cd - 16:cd] != b"APK Sig Block 42":
+                  return None
+              sz = struct.unpack("<Q", d[cd - 24:cd - 16])[0]
+              blk, p, found = d[cd - sz:cd - 24], 0, {}
+              while p < len(blk):
+                  ln = struct.unpack("<Q", blk[p:p + 8])[0]
+                  bid = struct.unpack("<I", blk[p + 8:p + 12])[0]
+                  found[bid] = blk[p + 12:p + 8 + ln]
+                  p += 8 + ln
+              val = found.get(0xf05368c0) or found.get(0x7109871a)
+              if not val:
+                  return None
+              u32 = lambda b, o: struct.unpack("<I", b[o:o + 4])[0]
+              signers = val[4:4 + u32(val, 0)]
+              signer = signers[4:4 + u32(signers, 0)]
+              signed = signer[4:4 + u32(signer, 0)]
+              q = 4 + u32(signed, 0)              # skip digests
+              certs = signed[q + 4:q + 4 + u32(signed, q)]
+              return certs[4:4 + u32(certs, 0)]   # first certificate
+
+          def v1_cert(path):
+              z = zipfile.ZipFile(path)
+              for n in z.namelist():
+                  if n.startswith("META-INF/") and n.upper().endswith((".RSA", ".DSA", ".EC")):
+                      pem = subprocess.run(["openssl", "pkcs7", "-inform", "DER", "-print_certs"],
+                                           input=z.read(n), capture_output=True, check=True).stdout
+                      return subprocess.run(["openssl", "x509", "-outform", "DER"],
+                                            input=pem, capture_output=True, check=True).stdout
+              return None
+
+          cert = v2v3_cert(sys.argv[1]) or v1_cert(sys.argv[1])
+          if not cert:
+              sys.exit("could not read a signing certificate from the APK")
+          print("0x%x" % len(cert), hashlib.sha256(cert).hexdigest())
+          PY
+          ) || { echo "::error::Could not extract the signing certificate from $APK"; exit 1; }
+          echo "Manager signature: size=$SIZE sha256=$HASH"
+
+          # 1) KernelSU's Makefile/Kbuild only sets defaults under
+          #    "ifndef KSU_EXPECTED_SIZE/HASH", so exporting them wins.
+          {
+            echo "KSU_EXPECTED_SIZE=$SIZE"
+            echo "KSU_EXPECTED_HASH=$HASH"
+            echo "CUSTOM_MANAGER_SIG=true"
+            echo "CUSTOM_APK_PATH=$(realpath "$APK")"
+            echo "CUSTOM_APK_NAME=SukiSU-Nova-Manager-custom.apk"
+          } >> "$GITHUB_ENV"
+
+          # 2) Also rewrite the default in the file (anchored to the variable
+          #    definition so the -DEXPECTED_* compiler flags are left alone).
+          for f in KernelSU/kernel/Kbuild KernelSU/kernel/Makefile; do
+            [ -f "$f" ] || continue
+            echo "--- $f before ---"; grep -nE "^[[:space:]]*(KSU_)?EXPECTED_(SIZE|HASH)[[:space:]]*[:+?]?=" "$f" || true
+            sed -i -E \
+              -e "s/^([[:space:]]*(KSU_)?EXPECTED_SIZE[[:space:]]*[:+?]?=[[:space:]]*).*/\1${SIZE}/" \
+              -e "s/^([[:space:]]*(KSU_)?EXPECTED_HASH[[:space:]]*[:+?]?=[[:space:]]*).*/\1${HASH}/" "$f"
+            echo "--- $f after ---";  grep -nE "^[[:space:]]*(KSU_)?EXPECTED_(SIZE|HASH)[[:space:]]*[:+?]?=" "$f" || true
+          done
+          {
+            echo "### Custom manager pinned"
+            echo "- APK: \`$(basename "$APK")\`"
+            echo "- size: \`${SIZE}\`"
+            echo "- sha256: \`${HASH}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build kernel
         id: build
         run: |
@@ -270,6 +393,21 @@ jobs:
           # build.sh reuses $NEUTRON_DIR when bin/clang is present (no re-download)
           # and skips the clone above because KernelSU/.git already exists
           ./build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      # The driver prints the signature it was compiled with; confirm it is the pinned one.
+      - name: Verify manager signature pin
+        if: env.CUSTOM_MANAGER_SIG == 'true'
+        run: |
+          set -euo pipefail
+          grep -iE "manager signature (size|hash)" "$RUNNER_TEMP/build.log" | sort -u || true
+          if grep -qiE "manager signature size" "$RUNNER_TEMP/build.log"; then
+            grep -qiE "manager signature size: *${KSU_EXPECTED_SIZE}\b" "$RUNNER_TEMP/build.log" \
+              && grep -qiE "manager signature hash: *${KSU_EXPECTED_HASH}" "$RUNNER_TEMP/build.log" \
+              || { echo "::error::Kernel was built with a different manager signature than the custom APK's"; exit 1; }
+            echo "Manager signature pin confirmed in build log"
+          else
+            echo "::warning::Build log has no 'manager signature' lines; could not confirm the pin. Check the Pin step output."
+          fi
 
       # Diagnostics: ask patch_linux what it sees in the built Image (version,
       # kallsyms, banner). Read-only, never fails the run. Output: step summary
@@ -685,7 +823,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          [ -z "${NOVA_APK_URL:-}" ] && [ "${RELEASE_MANAGER_APK:-true}" = "true" ] || { echo "manager APK auto-pick not needed"; exit 0; }
+          [ -z "${NOVA_APK_URL:-}" ] && [ -z "${CUSTOM_APK_PATH:-}" ] && [ "${RELEASE_MANAGER_APK:-true}" = "true" ] || { echo "manager APK auto-pick not needed"; exit 0; }
           python3 - << 'PY'
           import json, os, subprocess
           up = os.environ["NOVA_APK_UPSTREAM"]
@@ -756,7 +894,14 @@ jobs:
             NOVA_APK_NAME="SukiSU-Nova-Manager-${MGR_TAG}.apk"
           fi
           export NOVA_APK_NAME
-          if [ -n "${NOVA_APK_URL:-}" ]; then
+          if [ -z "${NOVA_APK_URL:-}" ] && [ -n "${CUSTOM_APK_PATH:-}" ]; then
+            # APK committed in the kernel tree: attach exactly the APK the kernel trusts
+            NOVA_APK_NAME="${CUSTOM_APK_NAME}"
+            APK_PATH="$RUNNER_TEMP/${NOVA_APK_NAME}"
+            cp "$CUSTOM_APK_PATH" "$APK_PATH"
+            export NOVA_APK_SHA256="$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
+            ASSETS+=("$APK_PATH")
+          elif [ -n "${NOVA_APK_URL:-}" ]; then
             APK_PATH="$RUNNER_TEMP/${NOVA_APK_NAME}"
             curl -fL --retry 3 --retry-delay 3 -o "$APK_PATH" "${NOVA_APK_URL}"
             if [ -n "${NOVA_APK_SHA256:-}" ]; then
