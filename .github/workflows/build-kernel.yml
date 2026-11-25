@@ -2,7 +2,7 @@
 #
 # Built standalone on main (SukiSU-Nova builtin + SUSFS + KPM):
 #   * Manual-only: workflow_dispatch is the sole trigger, no push trigger.
-#     Every successful run publishes a release automatically.
+#     Every successful run publishes a release automatically (unless skip_release is ticked).
 #   * Derives version dynamically from CONFIG_LOCALVERSION and publishes each
 #     version on its own dedicated release page (releases/tag/<version>) with
 #     per-version changelog (CHANGELOG.md plus the preserved upstream
@@ -56,6 +56,21 @@ on:
         options:
           - kernel-tree
           - link
+      skip_release:
+        description: "Skip the release: build and upload the kernel zip as a run artifact only (no GitHub Release, no CHANGELOG/README update)"
+        type: boolean
+        required: false
+        default: false
+      release_label:
+        description: "Test/debug label for the release, e.g. test, debug, beta. Set = separate release with tag <version>-<label> and title 'Erabous Kernel <version> (<label>)'; it never overwrites the stable <version> release and is not marked Latest. Empty = normal release"
+        type: string
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark the release as a pre-release (also never Latest, and README badge/CHANGELOG are not committed)"
+        type: boolean
+        required: false
+        default: false
       manager_apk_url:
         description: "Direct URL of the manager APK (used when custom_manager is on and source = link)"
         required: false
@@ -69,7 +84,7 @@ on:
         required: false
         default: ""
   # Manual-only: no push trigger. Every run is a deliberate "build this now"
-  # decision, so a successful one always publishes a release (see the
+  # decision, so a successful one publishes a release unless skip_release is ticked (see the
   # "Publish Erabous Kernel per-version release" step).
 
 # one build per ref; a new manual run cancels a run already in progress
@@ -101,6 +116,11 @@ env:
   NOVA_APK_URL: ${{ (github.event.inputs.custom_manager == 'true' && github.event.inputs.custom_manager_source == 'link') && github.event.inputs.manager_apk_url || '' }}
   NOVA_APK_SHA256: ${{ (github.event.inputs.custom_manager == 'true' && github.event.inputs.custom_manager_source == 'link') && github.event.inputs.manager_apk_sha256 || '' }}
   CUSTOM_MANAGER: ${{ github.event.inputs.custom_manager || 'false' }}
+  # skip_release=true: no GitHub Release / CHANGELOG / README update, artifact only
+  SKIP_RELEASE: ${{ github.event.inputs.skip_release || 'false' }}
+  # release_label / prerelease: test releases with their own tag, never overwrite the stable one
+  RELEASE_LABEL: ${{ github.event.inputs.release_label || '' }}
+  PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
   CUSTOM_MANAGER_SOURCE: ${{ github.event.inputs.custom_manager_source || 'kernel-tree' }}
   RELEASE_MANAGER_APK: ${{ github.event.inputs.release_manager_apk || 'true' }}
   NOVA_APK_UPSTREAM: SukiSU-Nova/SukiSU-Nova
@@ -761,7 +781,7 @@ jobs:
       #     (GitHub compare API, so the shallow checkout is fine).
       # The file is committed back in the "Update README badge & CHANGELOG" step.
       - name: Update CHANGELOG.md for this version
-        if: success()
+        if: success() && env.SKIP_RELEASE != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -816,9 +836,10 @@ jobs:
       #   1. earliest upstream release that contains the pinned commit;
       #   2. else earliest release published after that commit's date;
       #   3. else the newest release (with a warning).
-      # Skipped when manager_apk_url is given or the checkbox is off. Non-fatal.
+      # Skipped when custom_manager is on (the APK from manager/ or the link is used instead,
+      # so no upstream lookup happens) or when release_manager_apk is off. Non-fatal.
       - name: Resolve matching manager APK
-        if: success()
+        if: success() && env.SKIP_RELEASE != 'true' && env.CUSTOM_MANAGER != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -877,19 +898,30 @@ jobs:
       # Manual-only trigger (see `on:` above) means every run here was a deliberate
       # "build this" decision, so every successful run publishes - no branch gate.
       - name: Publish Erabous Kernel per-version release
-        if: success()
+        if: success() && env.SKIP_RELEASE != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPOSITORY: ${{ github.repository }}
         run: |
           set -eu
+          # Release identity. Same tag = same release (a re-run updates it), so a test
+          # label gives the release its own tag and it never touches the stable one.
+          LABEL="$(printf '%s' "${RELEASE_LABEL:-}" | tr -c 'A-Za-z0-9._-' '-' | sed -e 's/^-*//' -e 's/-*$//')"
+          if [ -n "${RELEASE_LABEL//[[:space:]]/}" ] && [ -z "$LABEL" ]; then
+            echo "::error::release_label has no usable characters (use letters, digits, . _ -)"; exit 1
+          fi
+          REL_TAG="${ERABOUS_VER}${LABEL:+-$LABEL}"
+          REL_TITLE="Erabous Kernel ${ERABOUS_VER}${LABEL:+ ($LABEL)}"
+          if [ "${PRERELEASE:-false}" = "true" ]; then IS_PRE=true; else IS_PRE=false; fi
+          if [ -n "$LABEL" ] || [ "$IS_PRE" = "true" ]; then IS_LATEST=false; else IS_LATEST=true; fi
+          echo "Release: tag=${REL_TAG} title='${REL_TITLE}' prerelease=${IS_PRE} latest=${IS_LATEST}"
           SRC=$(ls -1 AnyKernel/Erabous-Kernel-*.zip | head -1)
-          OUT="$RUNNER_TEMP/Erabous-Kernel-${ERABOUS_VER}-miatoll-Nova.zip"
+          OUT="$RUNNER_TEMP/Erabous-Kernel-${ERABOUS_VER}${LABEL:+-$LABEL}-miatoll-Nova.zip"
           cp "$SRC" "$OUT"
           APK_PATH=""
           ASSETS=("$OUT")
           # Manual override wins; otherwise use the APK matched in the previous step.
-          if [ -z "${NOVA_APK_URL:-}" ] && [ -n "${MGR_URL:-}" ]; then
+          if [ -z "${NOVA_APK_URL:-}" ] && [ -z "${CUSTOM_APK_PATH:-}" ] && [ -n "${MGR_URL:-}" ]; then
             NOVA_APK_URL="$MGR_URL"
             NOVA_APK_NAME="SukiSU-Nova-Manager-${MGR_TAG}.apk"
           fi
@@ -900,6 +932,7 @@ jobs:
             APK_PATH="$RUNNER_TEMP/${NOVA_APK_NAME}"
             cp "$CUSTOM_APK_PATH" "$APK_PATH"
             export NOVA_APK_SHA256="$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
+            export MGR_NOTE="Manager APK taken from the kernel tree (${MANAGER_APK_DIR}/); the kernel is built to trust its signing key (size ${KSU_EXPECTED_SIZE})."
             ASSETS+=("$APK_PATH")
           elif [ -n "${NOVA_APK_URL:-}" ]; then
             APK_PATH="$RUNNER_TEMP/${NOVA_APK_NAME}"
@@ -999,27 +1032,33 @@ jobs:
           print("> **Do Your Own Research — Flash at Your Own Risk.**  ")
           print("> Modifying your device's kernel carries inherent risks. Always back up your `boot`, `dtbo`, and important personal data before flashing. The maintainer assumes no responsibility for bricked devices, data loss, hardware damage, or ROM/banking incompatibilities.")
           PY
-          if gh release view "${ERABOUS_VER}" >/dev/null 2>&1; then
-            gh release upload "${ERABOUS_VER}" "${ASSETS[@]}" --clobber
-            gh release edit "${ERABOUS_VER}" \
-              --title "Erabous Kernel ${ERABOUS_VER}" \
-              --notes-file "$RUNNER_TEMP/RELEASE_NOTES.md" \
-              --latest
-          else
-            gh release create "${ERABOUS_VER}" "${ASSETS[@]}" \
-              --target "${{ github.sha }}" \
-              --title "Erabous Kernel ${ERABOUS_VER}" \
-              --notes-file "$RUNNER_TEMP/RELEASE_NOTES.md" \
-              --latest
+          if [ -n "$LABEL" ] || [ "$IS_PRE" = "true" ]; then
+            { echo "> **Test build${LABEL:+ ($LABEL)}**: not a stable release. Flash only if you are testing."; echo; cat "$RUNNER_TEMP/RELEASE_NOTES.md"; } > "$RUNNER_TEMP/RN.md"
+            mv "$RUNNER_TEMP/RN.md" "$RUNNER_TEMP/RELEASE_NOTES.md"
           fi
-          gh release view "${ERABOUS_VER}" --json tagName,name,url,assets \
+          if gh release view "${REL_TAG}" >/dev/null 2>&1; then
+            gh release upload "${REL_TAG}" "${ASSETS[@]}" --clobber
+            gh release edit "${REL_TAG}" \
+              --title "${REL_TITLE}" \
+              --notes-file "$RUNNER_TEMP/RELEASE_NOTES.md" \
+              --prerelease="${IS_PRE}" \
+              --latest="${IS_LATEST}"
+          else
+            gh release create "${REL_TAG}" "${ASSETS[@]}" \
+              --target "${{ github.sha }}" \
+              --title "${REL_TITLE}" \
+              --notes-file "$RUNNER_TEMP/RELEASE_NOTES.md" \
+              --prerelease="${IS_PRE}" \
+              --latest="${IS_LATEST}"
+          fi
+          gh release view "${REL_TAG}" --json tagName,name,url,assets \
             -q '.tagName + " | " + .name + " | " + .url + " | " + (.assets | map(.name + " " + (.size|tostring) + "B") | join(", "))'
 
       # Keep the README "Latest Release" badge and CHANGELOG.md in sync. The badge is a static
       # shields.io badge (dynamic ones cannot read a private repo), so it has to
       # be rewritten here. Non-fatal: the release is already published.
       - name: Update README badge & CHANGELOG
-        if: success()
+        if: success() && env.SKIP_RELEASE != 'true' && env.RELEASE_LABEL == '' && env.PRERELEASE != 'true'
         continue-on-error: true
         run: |
           set -eu
@@ -1048,3 +1087,12 @@ jobs:
           git commit -q -m "docs: release ${ERABOUS_VER} (badge + changelog) [skip ci]"
           git push origin "HEAD:${{ github.ref_name }}"
 
+
+      - name: Release skipped notice
+        if: success() && env.SKIP_RELEASE == 'true'
+        run: |
+          {
+            echo "### Release skipped"
+            echo "skip_release was ticked: no GitHub Release, CHANGELOG or README update was made."
+            echo "The kernel zip is in this run's artifacts."
+          } >> "$GITHUB_STEP_SUMMARY"
