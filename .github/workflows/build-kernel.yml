@@ -271,6 +271,44 @@ jobs:
           # and skips the clone above because KernelSU/.git already exists
           ./build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
 
+      # Diagnostics: ask patch_linux what it sees in the built Image (version,
+      # kallsyms, banner). Read-only, never fails the run. Output: step summary
+      # + artifact "patch-inspect".
+      - name: Inspect Image with patch_linux
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/inspect"; cd "$RUNNER_TEMP/inspect"
+          PL=pl
+          for u in "${KPM_PATCH_URL:-}" \
+            "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU_patch/refs/heads/main/kpm/patch_linux" \
+            "https://raw.githubusercontent.com/ShirkNeko/SukiSU_patch/refs/heads/main/kpm/patch_linux"; do
+            [ -n "$u" ] || continue
+            curl -fL --retry 3 -o "$PL" "$u" && head -c4 "$PL" | grep -q ELF && break
+          done
+          chmod +x "$PL" || true
+          B="$GITHUB_WORKSPACE/out/arch/arm64/boot"
+          IMG="$B/Image.unpatched"; [ -f "$IMG" ] || IMG="$B/Image"
+          {
+            echo "image: $IMG ($(stat -c%s "$IMG") bytes)"
+            echo "banner in Image:"; strings -a "$IMG" | grep -m2 "Linux version"
+            echo "===== file";   file "$PL"
+            echo "===== -v";     ./"$PL" -v 2>&1 | head -20
+            echo "===== -l";     ./"$PL" -l -i "$IMG" 2>&1 | head -60
+            echo "===== -d";     ./"$PL" -d -i "$IMG" 2>&1 | head -120
+            echo "===== -f";     ./"$PL" -f -i "$IMG" 2>&1 | head -40
+          } > inspect.txt 2>&1 || true
+          { echo "## patch_linux inspect"; echo '```'; cat inspect.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload patch inspect
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: patch-inspect
+          path: ${{ runner.temp }}/inspect/inspect.txt
+          if-no-files-found: ignore
+
       - name: Verify SUSFS is in the built kernel
         id: susfs-verify
         if: success()
