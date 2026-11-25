@@ -1,8 +1,8 @@
 # Erabous Kernel CI — miatoll (SM7125 / atoll), arm64, 4.14
 #
-# Built standalone on main (SukiSU-Nova builtin + SUSFS + KPM):
+# Built standalone on main (SukiSU-Nova builtin + SUSFS, KPM optional and off by default):
 #   * Manual-only: workflow_dispatch is the sole trigger, no push trigger.
-#     Every successful run publishes a release automatically (unless skip_release is ticked).
+#     Every successful run publishes a release automatically (unless release = none).
 #   * Derives version dynamically from CONFIG_LOCALVERSION and publishes each
 #     version on its own dedicated release page (releases/tag/<version>) with
 #     per-version changelog (CHANGELOG.md plus the preserved upstream
@@ -26,65 +26,63 @@ on:
   # manual runs, with the toolchain tag overridable for testing a bump
   workflow_dispatch:
     inputs:
+      manager:
+        description: "Manager APK: upstream = attach the APK matching this kernel's SukiSU-Nova commit | tree = trust and attach the APK(s) in manager/ | link = trust and attach manager_apk_url | none = kernel zip only"
+        type: choice
+        default: upstream
+        options:
+          - upstream
+          - tree
+          - link
+          - none
+      manager_apk_url:
+        description: "Direct APK URL (only for manager = link)"
+        default: ""
+      release:
+        description: "Release: stable = normal | test = separate <version>-test release, never Latest | prerelease = marked pre-release | none = artifact only, no release"
+        type: choice
+        default: stable
+        options:
+          - stable
+          - test
+          - prerelease
+          - none
+      kpm:
+        description: "KPM: off = not built (default) | on = built + KernelPatch payload injected | stubs = built without the payload (to bisect a bootloop)"
+        type: choice
+        default: "off"
+        options:
+          - "off"
+          - "on"
+          - stubs
+      version_name:
+        description: "Version override (e.g. v1.1.0) for uname, tag, zip name and changelog; empty = CONFIG_LOCALVERSION from the defconfig"
+        default: ""
       neutron_tag:
         description: "Neutron Clang release tag"
-        required: false
         default: "06092026"
-      kpm_patch_url:
-        description: "KPM patch tool (patch_linux) URL; empty = build.sh defaults"
-        required: false
-        default: ""
-      kpm_patch:
-        description: "Run the KPM patch_linux step (1 = run, 0 = skip, for bootloop bisect)"
-        required: false
-        default: "1"
-      release_manager_apk:
-        description: "Attach the manager APK that matches this kernel's SukiSU-Nova commit"
+      clean_ccache:
+        description: "Ignore the compiler cache (cold build, slower; use when you suspect a stale cache)"
         type: boolean
-        required: false
+        default: false
+      inspect:
+        description: "Run the patch_linux Image inspection (diagnostics for bootloops; adds a step summary and an artifact)"
+        type: boolean
+        default: false
+      haptics_test:
+        description: "Run the aw8624 haptics self-test before building (turn off to save a step)"
+        type: boolean
         default: true
-      custom_manager:
-        description: "Custom manager: build the kernel to trust a manager APK of your choice (signing key read from the APK automatically). Off = driver default + matching upstream APK"
+      strict_verify:
+        description: "Fail the build when the SUSFS / KPM config checks fail (turn off to still get a zip for testing)"
         type: boolean
-        required: false
-        default: false
-      custom_manager_source:
-        description: "Where the custom manager APK comes from (used only when custom_manager is on): kernel-tree = APK committed in manager/, link = manager_apk_url"
-        type: choice
-        required: false
-        default: kernel-tree
-        options:
-          - kernel-tree
-          - link
-      skip_release:
-        description: "Skip the release: build and upload the kernel zip as a run artifact only (no GitHub Release, no CHANGELOG/README update)"
+        default: true
+      push_logs:
+        description: "On failure, push the build log to the build-logs branch (off = run artifact only)"
         type: boolean
-        required: false
-        default: false
-      release_label:
-        description: "Test/debug label for the release, e.g. test, debug, beta. Set = separate release with tag <version>-<label> and title 'Erabous Kernel <version> (<label>)'; it never overwrites the stable <version> release and is not marked Latest. Empty = normal release"
-        type: string
-        required: false
-        default: ""
-      prerelease:
-        description: "Mark the release as a pre-release (also never Latest, and README badge/CHANGELOG are not committed)"
-        type: boolean
-        required: false
-        default: false
-      manager_apk_url:
-        description: "Direct URL of the manager APK (used when custom_manager is on and source = link)"
-        required: false
-        default: ""
-      manager_apk_sha256:
-        description: "Optional SHA-256 of the downloaded manager APK (link source only; verified if set)"
-        required: false
-        default: ""
-      version_name:
-        description: "Custom version (e.g. v1.1.0) to use for this run's uname, release tag, zip name and changelog lookup; empty = use whatever CONFIG_LOCALVERSION already is in the committed defconfig"
-        required: false
-        default: ""
+        default: true
   # Manual-only: no push trigger. Every run is a deliberate "build this now"
-  # decision, so a successful one publishes a release unless skip_release is ticked (see the
+  # decision, so a successful one publishes a release unless release = none (see the
   # "Publish Erabous Kernel per-version release" step).
 
 # one build per ref; a new manual run cancels a run already in progress
@@ -103,37 +101,38 @@ env:
   CCACHE_COMPRESSLEVEL: 1
   KBUILD_BUILD_USER: bagaasadit
   KBUILD_BUILD_HOST: builder
-  # KPM: empty means build.sh uses its built-in download URLs
-  KPM_PATCH_URL: ${{ github.event.inputs.kpm_patch_url || '' }}
-  KPM_PATCH: ${{ github.event.inputs.kpm_patch || '1' }}
-  # SukiSU-Nova manager APK, controlled by the run inputs above:
-  #   custom_manager on                   -> attach that exact APK; the kernel is pinned to its key
-  #   release_manager_apk=true (default)  -> attach the upstream APK that matches the
-  #                                          SukiSU-Nova commit this kernel was built from
-  #   box off and no URL                  -> kernel zip only
+  # KPM (input "kpm"): off = CONFIG_KPM removed from the defconfig for this run, no payload;
+  # on = CONFIG_KPM=y + payload injected; stubs = CONFIG_KPM=y, no payload.
+  # Empty KPM_PATCH_URL = build.sh uses its built-in download URLs.
+  KPM_MODE: ${{ github.event.inputs.kpm || 'off' }}
+  KPM_PATCH_URL: ""
+  KPM_PATCH: ${{ github.event.inputs.kpm == 'on' && '1' || '0' }}
+  # Manager APK (input "manager"):
+  #   upstream (default) -> attach the upstream APK that matches the SukiSU-Nova commit
+  #   tree / link        -> custom manager: the kernel trusts every key in manager/ (tree) or
+  #                         the linked APK (link), and that APK is attached
+  #   none               -> kernel zip only
   NOVA_APK_NAME: SukiSU-Nova-Manager.apk
-  # NOVA_APK_URL/SHA256 are only set for custom_manager + source=link
-  NOVA_APK_URL: ${{ (github.event.inputs.custom_manager == 'true' && github.event.inputs.custom_manager_source == 'link') && github.event.inputs.manager_apk_url || '' }}
-  NOVA_APK_SHA256: ${{ (github.event.inputs.custom_manager == 'true' && github.event.inputs.custom_manager_source == 'link') && github.event.inputs.manager_apk_sha256 || '' }}
-  CUSTOM_MANAGER: ${{ github.event.inputs.custom_manager || 'false' }}
-  # skip_release=true: no GitHub Release / CHANGELOG / README update, artifact only
-  SKIP_RELEASE: ${{ github.event.inputs.skip_release || 'false' }}
-  # release_label / prerelease: test releases with their own tag, never overwrite the stable one
-  RELEASE_LABEL: ${{ github.event.inputs.release_label || '' }}
-  PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
-  CUSTOM_MANAGER_SOURCE: ${{ github.event.inputs.custom_manager_source || 'kernel-tree' }}
-  RELEASE_MANAGER_APK: ${{ github.event.inputs.release_manager_apk || 'true' }}
+  NOVA_APK_URL: ${{ github.event.inputs.manager == 'link' && github.event.inputs.manager_apk_url || '' }}
+  CUSTOM_MANAGER: ${{ (github.event.inputs.manager == 'tree' || github.event.inputs.manager == 'link') && 'true' || 'false' }}
+  CUSTOM_MANAGER_SOURCE: ${{ github.event.inputs.manager == 'link' && 'link' || 'kernel-tree' }}
+  RELEASE_MANAGER_APK: ${{ github.event.inputs.manager == 'none' && 'false' || 'true' }}
   NOVA_APK_UPSTREAM: SukiSU-Nova/SukiSU-Nova
-  # Custom manager (checkbox custom_manager + dropdown custom_manager_source):
-  #   kernel-tree -> an *.apk committed in manager/ in the kernel tree
-  #   link        -> manager_apk_url
+  # Release (input "release"): none = no GitHub Release / CHANGELOG / README update, artifact only;
+  # test = own tag <version>-test, never Latest; prerelease = marked pre-release, README/CHANGELOG untouched
+  SKIP_RELEASE: ${{ github.event.inputs.release == 'none' && 'true' || 'false' }}
+  RELEASE_LABEL: ${{ github.event.inputs.release == 'test' && 'test' || '' }}
+  PRERELEASE: ${{ github.event.inputs.release == 'prerelease' && 'true' || 'false' }}
+  # Custom manager sources:
+  #   tree -> every *.apk committed in manager/ in the kernel tree
+  #   link -> manager_apk_url
   # The "Pin manager signature" step reads that APK's signing cert and builds the
   # kernel to trust it. Checkbox off = driver defaults, upstream APK attached.
   MANAGER_APK_DIR: manager
 
 jobs:
   build:
-    name: Build Erabous Kernel (miatoll, arm64, SukiSU-Nova + SUSFS + KPM)
+    name: Build Erabous Kernel (miatoll, arm64, SukiSU-Nova + SUSFS)
     runs-on: ubuntu-24.04
     # LTO + Polly on a 4 vCPU runner is slow; 6h is the GitHub maximum
     timeout-minutes: 360
@@ -143,6 +142,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Test haptics logic
+        if: github.event.inputs.haptics_test != 'false'
         run: python3 tools/testing/selftests/aw8624/run.py
 
       - name: Show build inputs
@@ -162,6 +162,14 @@ jobs:
             fi
             echo "version_name override: using ${VERSION_NAME} for this run (CONFIG_LOCALVERSION set to ${NEW_LOCALVER})"
           fi
+          # kpm input: rewrite CONFIG_KPM in the defconfig before anything reads it.
+          sed -i '/^CONFIG_KPM=/d;/^# CONFIG_KPM is not set/d' "$DEFCONFIG"
+          if [ "${KPM_MODE:-off}" = "off" ]; then
+            echo "# CONFIG_KPM is not set" >> "$DEFCONFIG"
+          else
+            echo "CONFIG_KPM=y" >> "$DEFCONFIG"
+          fi
+          echo "kpm = ${KPM_MODE:-off}: $(grep -E '^(# )?CONFIG_KPM' "$DEFCONFIG")"
           LOCALVER=$(sed -n 's/^CONFIG_LOCALVERSION=//p' "$DEFCONFIG" | tr -d '"')
           ERABOUS_VER=${LOCALVER#-Erabous-}
           [ -n "$ERABOUS_VER" ] || ERABOUS_VER="unknown"
@@ -180,6 +188,7 @@ jobs:
             echo "| localversion | \`${LOCALVER}\` |"
             echo "| erabous_ver | \`${ERABOUS_VER}\` |"
             echo "| neutron tag | \`${NEUTRON_TAG}\` |"
+            echo "| kpm | \`${KPM_MODE:-off}\` |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Free disk space
@@ -283,6 +292,7 @@ jobs:
           key: ${{ steps.neutron-cache.outputs.cache-primary-key }}
 
       - name: Restore ccache
+        if: github.event.inputs.clean_ccache != 'true'
         id: ccache-restore
         uses: actions/cache/restore@v4
         with:
@@ -308,34 +318,34 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${CUSTOM_MANAGER:-false}" != "true" ]; then
-            echo "custom_manager is off; kernel keeps the driver's default signature."
+            echo "manager is not tree/link; kernel keeps the driver's default signature."
             exit 0
           fi
+          APKS=()
           case "${CUSTOM_MANAGER_SOURCE:-kernel-tree}" in
             link)
-              [ -n "${NOVA_APK_URL:-}" ] || { echo "::error::custom_manager source is 'link' but manager_apk_url is empty"; exit 1; }
+              [ -n "${NOVA_APK_URL:-}" ] || { echo "::error::manager = link but manager_apk_url is empty"; exit 1; }
               APK="$RUNNER_TEMP/custom-manager.apk"
               curl -fL --retry 3 --retry-delay 3 -o "$APK" "$NOVA_APK_URL"
-              if [ -n "${NOVA_APK_SHA256:-}" ]; then
-                echo "${NOVA_APK_SHA256}  ${APK}" | sha256sum -c -
-              fi
               echo "Custom manager APK: link"
+              APKS=("$APK")
               ;;
             kernel-tree)
               compgen -G "${MANAGER_APK_DIR}/*.apk" >/dev/null \
-                || { echo "::error::custom_manager source is 'kernel-tree' but there is no *.apk in ${MANAGER_APK_DIR}/ (commit one there)"; exit 1; }
-              APK="$(ls -1 ${MANAGER_APK_DIR}/*.apk | sort | tail -n1)"
-              [ "$(ls -1 ${MANAGER_APK_DIR}/*.apk | wc -l)" -gt 1 ] && echo "::warning::Several APKs in ${MANAGER_APK_DIR}/; using $APK"
-              echo "Custom manager APK: $APK (from the kernel tree)"
+                || { echo "::error::manager = tree but there is no *.apk in ${MANAGER_APK_DIR}/ (commit one there)"; exit 1; }
+              mapfile -t APKS < <(ls -1 ${MANAGER_APK_DIR}/*.apk | sort)
+              echo "Custom manager APKs from the kernel tree (${#APKS[@]}):"
+              printf '  %s\n' "${APKS[@]}"
               ;;
             *)
               echo "::error::unknown custom_manager_source '${CUSTOM_MANAGER_SOURCE}'"; exit 1 ;;
           esac
+          APK="${APKS[$((${#APKS[@]} - 1))]}"   # last one: the APK attached to the release
 
           # Signing cert = first certificate of the first signer (what the kernel hashes).
-          read -r SIZE HASH < <(python3 - "$APK" << 'PY'
+          cat > "$RUNNER_TEMP/apk_cert.py" << 'PY'
           import sys, struct, hashlib, subprocess, zipfile
-
+          
           def v2v3_cert(path):
               d = open(path, "rb").read()
               i = d.rfind(b"PK\x05\x06")
@@ -359,7 +369,7 @@ jobs:
               q = 4 + u32(signed, 0)              # skip digests
               certs = signed[q + 4:q + 4 + u32(signed, q)]
               return certs[4:4 + u32(certs, 0)]   # first certificate
-
+          
           def v1_cert(path):
               z = zipfile.ZipFile(path)
               for n in z.namelist():
@@ -369,20 +379,31 @@ jobs:
                       return subprocess.run(["openssl", "x509", "-outform", "DER"],
                                             input=pem, capture_output=True, check=True).stdout
               return None
-
+          
           cert = v2v3_cert(sys.argv[1]) or v1_cert(sys.argv[1])
           if not cert:
               sys.exit("could not read a signing certificate from the APK")
           print("0x%x" % len(cert), hashlib.sha256(cert).hexdigest())
           PY
-          ) || { echo "::error::Could not extract the signing certificate from $APK"; exit 1; }
-          echo "Manager signature: size=$SIZE sha256=$HASH"
+          SIZES=(); HASHES=(); PAIRS=()
+          for A in "${APKS[@]}"; do
+            read -r S H < <(python3 "$RUNNER_TEMP/apk_cert.py" "$A") \
+              || { echo "::error::Could not extract the signing certificate from $A"; exit 1; }
+            echo "Manager signature: $(basename "$A") size=$S sha256=$H"
+            case " ${HASHES[*]-} " in
+              *" $H "*) echo "  (same key as an earlier APK, already pinned)"; continue ;;
+            esac
+            SIZES+=("$S"); HASHES+=("$H"); PAIRS+=("$S:$H")
+          done
+          SIZE="${SIZES[$((${#SIZES[@]} - 1))]}"
+          HASH="${HASHES[$((${#HASHES[@]} - 1))]}"
 
           # 1) KernelSU's Makefile/Kbuild only sets defaults under
           #    "ifndef KSU_EXPECTED_SIZE/HASH", so exporting them wins.
           {
             echo "KSU_EXPECTED_SIZE=$SIZE"
             echo "KSU_EXPECTED_HASH=$HASH"
+            echo "KSU_PINNED_HASHES=${HASHES[*]}"
             echo "CUSTOM_MANAGER_SIG=true"
             echo "CUSTOM_APK_PATH=$(realpath "$APK")"
             echo "CUSTOM_APK_NAME=SukiSU-Nova-Manager-custom.apk"
@@ -393,23 +414,30 @@ jobs:
           #    the custom APK's key to that table.
           F=KernelSU/kernel/manager/apk_sign.c
           [ -f "$F" ] || { echo "::error::$F not found"; exit 1; }
-          python3 - "$F" "$SIZE" "$HASH" <<'PY'
+          python3 - "$F" "${PAIRS[@]}" <<'PY'
           import sys
-          p, size, h = sys.argv[1:]
+          p = sys.argv[1]
+          pairs = [a.split(":") for a in sys.argv[2:]]
           s = open(p).read()
           m = "apk_sign_keys[] = {"
           assert m in s, "apk_sign_keys table not found"
-          if h not in s:
-              s = s.replace(m, m + '\n    { %s, "%s" }, // custom manager' % (size, h), 1)
+          add = ""
+          for size, h in pairs:
+              if h not in s:
+                  add += '\n    { %s, "%s" }, // custom manager' % (size, h)
+          s = s.replace(m, m + add, 1)
           open(p, "w").write(s)
           PY
-          grep -n -A3 "apk_sign_keys\[\] =" "$F"
-          grep -q "$HASH" "$F" || { echo "::error::custom key was not added to $F"; exit 1; }
+          grep -n -A$((${#PAIRS[@]} + 2)) "apk_sign_keys\[\] =" "$F"
+          for H in "${HASHES[@]}"; do
+            grep -q "$H" "$F" || { echo "::error::custom key $H was not added to $F"; exit 1; }
+          done
           {
             echo "### Custom manager pinned"
-            echo "- APK: \`$(basename "$APK")\`"
-            echo "- size: \`${SIZE}\`"
-            echo "- sha256: \`${HASH}\`"
+            for i in "${!HASHES[@]}"; do
+              echo "- key $((i + 1)): size \`${SIZES[$i]}\`, sha256 \`${HASHES[$i]}\`"
+            done
+            echo "- APKs: $(printf '`%s` ' "${APKS[@]##*/}")"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build kernel
@@ -427,16 +455,17 @@ jobs:
         run: |
           set -euo pipefail
           F=KernelSU/kernel/manager/apk_sign.c
-          grep -n -A3 "apk_sign_keys\[\] =" "$F"
-          grep -qi "${KSU_EXPECTED_HASH}" "$F" \
-            || { echo "::error::Custom manager key missing from $F"; exit 1; }
-          echo "Manager signature pin confirmed in apk_sign.c"
+          grep -n -A12 "apk_sign_keys\[\] =" "$F"
+          for H in ${KSU_PINNED_HASHES}; do
+            grep -qi "$H" "$F" || { echo "::error::Custom manager key $H missing from $F"; exit 1; }
+          done
+          echo "All custom manager keys confirmed in apk_sign.c"
 
       # Diagnostics: ask patch_linux what it sees in the built Image (version,
       # kallsyms, banner). Read-only, never fails the run. Output: step summary
       # + artifact "patch-inspect".
       - name: Inspect Image with patch_linux
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && github.event.inputs.inspect == 'true' }}
         continue-on-error: true
         run: |
           mkdir -p "$RUNNER_TEMP/inspect"; cd "$RUNNER_TEMP/inspect"
@@ -462,7 +491,7 @@ jobs:
           { echo "## patch_linux inspect"; echo '```'; cat inspect.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload patch inspect
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && github.event.inputs.inspect == 'true' }}
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
@@ -473,6 +502,7 @@ jobs:
       - name: Verify SUSFS is in the built kernel
         id: susfs-verify
         if: success()
+        continue-on-error: ${{ github.event.inputs.strict_verify == 'false' }}
         run: |
           set -euo pipefail
           exec > >(tee "$RUNNER_TEMP/verify.log") 2>&1
@@ -662,6 +692,20 @@ jobs:
 
           exit $fail
 
+      - name: Verify KPM mode
+        if: success()
+        continue-on-error: ${{ github.event.inputs.strict_verify == 'false' }}
+        run: |
+          if [ "${KPM_MODE:-off}" = "off" ]; then
+            ! grep -qx 'CONFIG_KPM=y' out/.config \
+              || { echo "::error::kpm = off but CONFIG_KPM=y is in out/.config (something re-enabled it)"; exit 1; }
+            echo "KPM off: CONFIG_KPM is not set in out/.config"
+          else
+            grep -qx 'CONFIG_KPM=y' out/.config \
+              || { echo "::error::kpm = ${KPM_MODE} but CONFIG_KPM=y is missing from out/.config"; exit 1; }
+            echo "KPM ${KPM_MODE}: CONFIG_KPM=y in out/.config"
+          fi
+
       - name: Save ccache
         if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' && steps.ccache-restore.outputs.cache-primary-key != '' }}
         continue-on-error: true
@@ -735,7 +779,7 @@ jobs:
           cat "$RUNNER_TEMP/ERRORS.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Push logs to build-logs branch
-        if: failure()
+        if: failure() && github.event.inputs.push_logs != 'false'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -839,8 +883,8 @@ jobs:
       #   1. earliest upstream release that contains the pinned commit;
       #   2. else earliest release published after that commit's date;
       #   3. else the newest release (with a warning).
-      # Skipped when custom_manager is on (the APK from manager/ or the link is used instead,
-      # so no upstream lookup happens) or when release_manager_apk is off. Non-fatal.
+      # Skipped when manager is tree/link (the APK from manager/ or the link is used instead,
+      # so no upstream lookup happens) or when manager = none. Non-fatal.
       - name: Resolve matching manager APK
         if: success() && env.SKIP_RELEASE != 'true' && env.CUSTOM_MANAGER != 'true'
         continue-on-error: true
@@ -884,7 +928,7 @@ jobs:
               choice, how = tuple(cands[-1][1:]), "newest upstream release (none matched the pinned commit)"
               print("::warning::No upstream release contains the pinned SukiSU-Nova commit; using the newest APK. Check that the manager works with the kernel.")
           if not choice:
-              print("::warning::No manager APK found upstream; paste a direct URL in manager_apk_url. Releasing the kernel zip only.")
+              print("::warning::No manager APK found upstream; use manager = link with a direct URL. Releasing the kernel zip only.")
               raise SystemExit(0)
 
           tag, url, body, page = choice
@@ -1096,6 +1140,6 @@ jobs:
         run: |
           {
             echo "### Release skipped"
-            echo "skip_release was ticked: no GitHub Release, CHANGELOG or README update was made."
+            echo "release = none: no GitHub Release, CHANGELOG or README update was made."
             echo "The kernel zip is in this run's artifacts."
           } >> "$GITHUB_STEP_SUMMARY"
