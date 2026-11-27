@@ -1,0 +1,73 @@
+From: Saamitk <161459269+Saamitk@users.noreply.github.com>
+Subject: [PATCH 2/2] sched, gpu: schedutil rate limits and Adreno GPU governor tuning
+
+- kernel/sched/cpufreq_schedutil.c: 500 us up / 10 ms down rate limits.
+- drivers/devfreq/governor_msm_adreno_tz.c & sdmmagpie-gpu.dtsi: GMU idle
+  timeout 64 ms -> 48 ms, and step up two power levels when low GPU clocks
+  hit >=88% shader saturation.
+
+(kernel/sched/cass.c changes dropped: CONFIG_SCHED_CASS is off in this tree.)
+---
+diff --git a/drivers/devfreq/governor_msm_adreno_tz.c b/drivers/devfreq/governor_msm_adreno_tz.c
+index 551823bf5..58261f4a0 100644
+--- a/drivers/devfreq/governor_msm_adreno_tz.c
++++ b/drivers/devfreq/governor_msm_adreno_tz.c
+@@ -393,6 +393,19 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
+ 		scm_data[3] = context_count;
+ 		__secure_tz_update_entry3(scm_data, sizeof(scm_data),
+ 					&val, sizeof(val), priv);
++		/*
++		 * When Adreno 618 wakes at LOW_SVS/SVS/SVS_L1 (level >= 4) and
++		 * immediately saturates (>=88% busy, e.g. full-screen Kawase
++		 * blur + shimmer shader on Circle to Search / Google Lens),
++		 * step up two levels instead of crawling one step per window.
++		 * Light status-bar/cursor redraws remain at 267 MHz (val == 0).
++		 */
++		if (!priv->disable_busy_time_burst && level >= 4 &&
++		    priv->bin.total_time > 0 &&
++		    (u64)priv->bin.busy_time * 100 >=
++		    (u64)priv->bin.total_time * 88 &&
++		    val > -2)
++			val = -2;
+ 	}
+ 	priv->bin.total_time = 0;
+ 	priv->bin.busy_time = 0;
+diff --git a/arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi b/arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi
+index 60f9dc4fe..d27d68997 100644
+--- a/arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi
++++ b/arch/arm64/boot/dts/qcom/sdmmagpie-gpu.dtsi
+@@ -66,8 +66,8 @@
+ 		qcom,gpu-quirk-hfi-use-reg;
+ 		qcom,gpu-quirk-secvid-set-once;
+ 
+-		/* <HZ/12> */
+-		qcom,idle-timeout = <64>;
++		/* Enter GMU GX slumber 25% faster after rendering stops (48 ms = ~3 60Hz frames) */
++		qcom,idle-timeout = <48>;
+ 		qcom,no-nap;
+ 
+ 		qcom,highest-bank-bit = <14>;
+diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
+index 14b33deac..3437c972c 100644
+--- a/kernel/sched/cpufreq_schedutil.c
++++ b/kernel/sched/cpufreq_schedutil.c
+@@ -785,10 +785,15 @@ static int sugov_init(struct cpufreq_policy *policy)
+ 		goto stop_kthread;
+ 	}
+ 
+-	tunables->up_rate_limit_us =
+-				cpufreq_policy_transition_delay_us(policy);
+-	tunables->down_rate_limit_us =
+-				cpufreq_policy_transition_delay_us(policy);
++	/*
++	 * SM6250 OSM hardware switches frequencies in <1 us. Use a fast 0.5 ms
++	 * up-rate limit for snappy interactive bursts (e.g. Circle to Search /
++	 * Google Lens) and a 10 ms (~1 frame) down-rate limit to avoid wasting
++	 * PMIC slewing energy on sub-frame Binder/GPU sync stalls while still
++	 * dropping back to idle clocks promptly once work finishes.
++	 */
++	tunables->up_rate_limit_us = 500;
++	tunables->down_rate_limit_us = 10000;
+ 	tunables->iowait_boost_enable = false;
+ 
+ 	policy->governor_data = sg_policy;
