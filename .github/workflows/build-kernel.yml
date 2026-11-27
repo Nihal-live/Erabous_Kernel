@@ -73,10 +73,6 @@ on:
         description: "Run the aw8624 haptics self-test before building (turn off to save a step)"
         type: boolean
         default: true
-      skynet_patch:
-        description: "Apply patches/skynet-cts-lens-fixes.patch (sched/GPU/defconfig tweaks) before building; off to bisect a bootloop"
-        type: boolean
-        default: true
       strict_verify:
         description: "Fail the build when the SUSFS / KPM config checks fail (turn off to still get a zip for testing)"
         type: boolean
@@ -144,19 +140,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      # Applies only the 5 kernel-source files from Saamit's patch. Runs before
-      # "Show build inputs" so that step's CONFIG_LOCALVERSION / CONFIG_KPM edits
-      # to the defconfig land on top of the patched file, never the other way round.
-      - name: Apply skynet CTS/Lens patch
-        if: github.event.inputs.skynet_patch != 'false'
-        run: |
-          set -euo pipefail
-          P="$GITHUB_WORKSPACE/patches/skynet-cts-lens-fixes.patch"
-          [ -f "$P" ] || { echo "::error::$P not found (commit it, or run with skynet_patch = off)"; exit 1; }
-          git apply --check --verbose "$P"
-          git apply --verbose "$P"
-          git diff --stat
 
       - name: Test haptics logic
         if: github.event.inputs.haptics_test != 'false'
