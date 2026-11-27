@@ -1,12 +1,12 @@
 From: Saamitk <161459269+Saamitk@users.noreply.github.com>
-Subject: [PATCH 2/2] sched, gpu: schedutil rate limits and Adreno GPU governor tuning
+Subject: [PATCH 2/2] gpu: Adreno governor and GMU idle timeout tuning
 
-- kernel/sched/cpufreq_schedutil.c: 500 us up / 10 ms down rate limits.
 - drivers/devfreq/governor_msm_adreno_tz.c & sdmmagpie-gpu.dtsi: GMU idle
   timeout 64 ms -> 48 ms, and step up two power levels when low GPU clocks
   hit >=88% shader saturation.
 
-(kernel/sched/cass.c changes dropped: CONFIG_SCHED_CASS is off in this tree.)
+(schedutil rate-limit hunk removed: it did not match the Erabous tree.
+cass.c dropped: CONFIG_SCHED_CASS is off in this tree.)
 ---
 diff --git a/drivers/devfreq/governor_msm_adreno_tz.c b/drivers/devfreq/governor_msm_adreno_tz.c
 index 551823bf5..58261f4a0 100644
@@ -47,27 +47,3 @@ index 60f9dc4fe..d27d68997 100644
  		qcom,no-nap;
  
  		qcom,highest-bank-bit = <14>;
-diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
-index 14b33deac..3437c972c 100644
---- a/kernel/sched/cpufreq_schedutil.c
-+++ b/kernel/sched/cpufreq_schedutil.c
-@@ -785,10 +785,15 @@ static int sugov_init(struct cpufreq_policy *policy)
- 		goto stop_kthread;
- 	}
- 
--	tunables->up_rate_limit_us =
--				cpufreq_policy_transition_delay_us(policy);
--	tunables->down_rate_limit_us =
--				cpufreq_policy_transition_delay_us(policy);
-+	/*
-+	 * SM6250 OSM hardware switches frequencies in <1 us. Use a fast 0.5 ms
-+	 * up-rate limit for snappy interactive bursts (e.g. Circle to Search /
-+	 * Google Lens) and a 10 ms (~1 frame) down-rate limit to avoid wasting
-+	 * PMIC slewing energy on sub-frame Binder/GPU sync stalls while still
-+	 * dropping back to idle clocks promptly once work finishes.
-+	 */
-+	tunables->up_rate_limit_us = 500;
-+	tunables->down_rate_limit_us = 10000;
- 	tunables->iowait_boost_enable = false;
- 
- 	policy->governor_data = sg_policy;
