@@ -3,6 +3,24 @@
 All notable changes to Erabous Kernel. A section is added automatically for every release
 (from the commits since the previous one); write your own `## [vX.Y.Z]` section first and it is used as written.
 
+## [v1.0.1] - 2026-11-30
+
+- Add files via upload (0ec5203)
+- Add files via upload (854abd8)
+- Delete patches/build-kernel.yml (5848f65)
+- Add files via upload (c9c750e)
+- Add files via upload (c467aba)
+- Create placeholder (db44083)
+- Add files via upload (2b0335e)
+- Add files via upload (d18f2c1)
+- Add files via upload (55e1e71)
+- Add files via upload (15d2adf)
+- Add files via upload (9edfc91)
+- Enable USB ACM and serial support in miatoll_defconfig (3f18032)
+- Add files via upload (676faf0)
+- Add files via upload (f20bbf1)
+- Add placeholder file (0f7e0b7)
+
 ## [Unreleased]
 
 #### 🔧 Changed
