@@ -339,11 +339,11 @@ jobs:
             echo "::error::drivers/kernelsu is not a usable symlink to ../KernelSU/kernel"
             exit 1
           }
-          - name: Inspect Nova features
+      - name: Inspect Nova features
        run: |
         ls KernelSU/kernel/feature/ || true
-        grep -rn "avc_spoof\|selinux_hide\|register_feature_handler" KernelSU/kernel | head -60 || true
-        grep -n "slow_avc_audit" security/selinux/avc.c
+          grep -rn "avc_spoof\|selinux_hide\|register_feature_handler" KernelSU/kernel | head -60 || true
+          grep -n "slow_avc_audit" security/selinux/avc.c
     
       - name: Pin manager signature to a custom APK
         run: |
