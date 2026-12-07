@@ -339,6 +339,59 @@ jobs:
             echo "::error::drivers/kernelsu is not a usable symlink to ../KernelSU/kernel"
             exit 1
           }
+      # TEMPORARY diagnostic (read-only, never fails the run): shows which
+      # avc_spoof / selinux_hide code the pinned SukiSU-Nova commit really has.
+      # Output goes to the log AND the run's step summary. Remove it afterwards.
+      - name: Inspect Nova features (C1)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          {
+            echo "## C1: SukiSU-Nova feature inspection"
+            echo "pinned commit: $(git -C KernelSU rev-parse HEAD)"
+            echo
+            echo "### kernel/feature/ listing"
+            echo '```'
+            ls -la KernelSU/kernel/feature/ 2>&1
+            echo '```'
+            echo "### avc_spoof / selinux_hide / feature-handler references"
+            echo '```'
+            grep -rn "avc_spoof\|selinux_hide\|register_feature_handler\|KSU_FEATURE_" KernelSU/kernel 2>/dev/null | head -80
+            echo '```'
+            echo "### feature objects in the KSU Makefile / Kbuild"
+            echo '```'
+            grep -n "feature/\|KPROBES\|KSU_MANUAL_HOOK\|KSU_SUSFS" KernelSU/kernel/Makefile KernelSU/kernel/Kbuild KernelSU/kernel/Kconfig 2>&1 | head -80
+            echo '```'
+            echo "### avc_spoof.c (first 150 lines, if present)"
+            echo '```c'
+            sed -n 1,150p KernelSU/kernel/feature/avc_spoof.c 2>&1
+            echo '```'
+            echo "### selinux_hide*.c (first 120 lines, if present)"
+            echo '```c'
+            for f in KernelSU/kernel/feature/selinux_hide*.c; do echo "// ---- $f"; sed -n 1,120p "$f" 2>&1; done
+            echo '```'
+            echo "### slow_avc_audit in this tree (security/selinux/avc.c)"
+            echo '```c'
+            grep -n "slow_avc_audit\|susfs_\|ksu_" security/selinux/avc.c 2>&1 | head -40
+            echo '```'
+            echo "### SELinux/AVC related KSU/SUSFS symbols in the tree"
+            echo '```'
+            grep -rn "CONFIG_KSU_SUSFS_ENABLE_LOG\|AVC_LOG_SPOOF\|CONFIG_KPROBES" arch/arm64/configs/vendor/xiaomi/miatoll_defconfig include/linux/susfs*.h fs/susfs.c 2>&1 | head -20
+            echo '```'
+          } 2>&1 | tee c1_nova_features.txt >> "$GITHUB_STEP_SUMMARY"
+          cat c1_nova_features.txt
+
+      - name: Upload C1 log (artifact)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: c1-nova-features
+          path: c1_nova_features.txt
+          if-no-files-found: ignore
+
       - name: Pin manager signature to a custom APK
         run: |
           set -euo pipefail
