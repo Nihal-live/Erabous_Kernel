@@ -21,10 +21,16 @@
 #   * toolchain is Neutron Clang -> cached between runs and verified for
 #     Polly support *before* a multi-hour build starts, because
 #     CONFIG_LLVM_POLLY=y makes kbuild pass ~14 -mllvm -polly* flags
-#   * ccache is restored AND saved even when the build fails, so failed
-#     iterations still make progress
+#   * ccache lives in ~/.ccache on the server, so failed iterations still make progress
 #   * artifact upload fails loudly if the zip is missing instead of
 #     silently "warning"
+#
+# SELF-HOSTED: runs on your own server (runs-on: self-hosted) instead of a GitHub runner.
+#   * Neutron Clang lives in $HOME/ci-cache (one folder per tag) and ccache in ~/.ccache,
+#     so both persist between runs; the actions/cache steps are gone.
+#   * No sudo rm of system folders; build packages are checked and only installed
+#     if missing (needs passwordless sudo once, or install them by hand).
+#   * Temp files use $RUNNER_TEMP instead of /tmp.
 name: Erabous Kernel CI (skynet patches)
 
 on:
@@ -101,8 +107,11 @@ permissions:
 
 env:
   NEUTRON_TAG: ${{ github.event.inputs.neutron_tag || '06092026' }}
-  NEUTRON_DIR: /home/runner/neutron-clang
-  CCACHE_MAXSIZE: 4G
+  # Persistent root for the toolchain. Optional: set a repo variable CI_CACHE_ROOT to
+  # use another path (e.g. a big disk). Default: $HOME/ci-cache. NEUTRON_DIR is set
+  # per job by "Set up persistent paths".
+  CI_CACHE_ROOT: ${{ vars.CI_CACHE_ROOT }}
+  CCACHE_MAXSIZE: 20G
   CCACHE_COMPRESSLEVEL: 1
   KBUILD_BUILD_USER: bagaasadit
   KBUILD_BUILD_HOST: builder
@@ -138,13 +147,22 @@ env:
 jobs:
   build:
     name: Build Erabous Kernel + skynet patches (miatoll, arm64, SukiSU-Nova + SUSFS)
-    runs-on: ubuntu-24.04
-    # LTO + Polly on a 4 vCPU runner is slow; 6h is the GitHub maximum
-    timeout-minutes: 360
+    runs-on: [self-hosted, linux, x64]
+    # self-hosted runners are not limited to GitHub's 6h cap
+    timeout-minutes: 720
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set up persistent paths
+        run: |
+          set -euo pipefail
+          ROOT="${CI_CACHE_ROOT:-$HOME/ci-cache}"
+          mkdir -p "$ROOT"
+          echo "NEUTRON_DIR=$ROOT/neutron-clang-${NEUTRON_TAG}" >> "$GITHUB_ENV"
+          echo "Persistent cache root: $ROOT"
+          echo "Runner: $(hostname), $(nproc) threads, $(free -g | awk '/Mem:/{print $2}') GB RAM"
 
       # Applies patches/*.patch (01 defconfig, 02 sched/GPU) in name order, in the runner
       # only. Runs before "Show build inputs" so that step's CONFIG_LOCALVERSION /
@@ -216,38 +234,54 @@ jobs:
             echo "| kpm | \`${KPM_MODE:-off}\` |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Free disk space
+      - name: Check disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
-                      /usr/share/swift /opt/hostedtoolcache/CodeQL \
-                      /usr/local/share/boost /usr/lib/jvm 2>/dev/null || true
-          df -h /
+          df -h .
+          AVAIL=$(df --output=avail -BG . | tail -1 | tr -dc '0-9')
+          [ "${AVAIL:-0}" -ge 15 ] || { echo "::error::only ${AVAIL:-0}G free here, need at least 15G"; exit 1; }
 
-      - name: Install build dependencies
+      - name: Check build dependencies
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends \
-            clang lld llvm zip ccache pigz zstd bc bison flex \
-            libssl-dev libelf-dev lz4 lzop
+          set -euo pipefail
+          PKGS=(clang lld llvm zip ccache pigz zstd bc bison flex libssl-dev libelf-dev
+                lz4 lzop build-essential binutils file openssl python3 curl git gh jq xz-utils)
+          MISSING=()
+          for p in "${PKGS[@]}"; do
+            dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || MISSING+=("$p")
+          done
+          if [ ${#MISSING[@]} -gt 0 ]; then
+            echo "Missing packages: ${MISSING[*]}"
+            if sudo -n true 2>/dev/null; then
+              sudo apt-get update -y
+              sudo apt-get install -y --no-install-recommends "${MISSING[@]}"
+            else
+              echo "::error::Missing packages and no passwordless sudo. Run once on the server: sudo apt-get install -y ${MISSING[*]}"
+              exit 1
+            fi
+          fi
           echo "--- fallback toolchain (only used if Neutron is unreachable) ---"
           clang --version | head -1
           ld.lld --version | head -1
-
-      - name: Restore Neutron Clang
-        id: neutron-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.NEUTRON_DIR }}
-          key: neutron-clang-${{ runner.os }}-${{ env.NEUTRON_TAG }}
+          gh --version | head -1
 
       - name: Install Neutron Clang
         run: |
           set -euo pipefail
+          # Stored outside the workspace (one folder per tag), so it is downloaded
+          # once and reused by every later run on this server.
           CLANG="$NEUTRON_DIR/bin/clang"
+          if [ ! -x "$CLANG" ]; then
+            FOUND=$(find "$NEUTRON_DIR" -maxdepth 4 -type f -name clang -path '*/bin/*' 2>/dev/null | head -1 || true)
+            if [ -n "$FOUND" ]; then
+              NEUTRON_DIR=$(dirname "$(dirname "$FOUND")")
+              echo "NEUTRON_DIR=$NEUTRON_DIR" >> "$GITHUB_ENV"
+              CLANG="$NEUTRON_DIR/bin/clang"
+            fi
+          fi
           if [ -x "$CLANG" ]; then
-            echo "Neutron restored from cache"
+            echo "Neutron ${NEUTRON_TAG} already installed on this server"
           else
-            TAR="/tmp/neutron-clang-${NEUTRON_TAG}.tar.zst"
+            TAR="$RUNNER_TEMP/neutron-clang-${NEUTRON_TAG}.tar.zst"
             URL="https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/${NEUTRON_TAG}/neutron-clang-${NEUTRON_TAG}.tar.zst"
             echo "Downloading $URL"
             curl -fL --retry 5 --retry-delay 5 --connect-timeout 20 -o "$TAR" "$URL"
@@ -288,17 +322,17 @@ jobs:
             -mllvm -polly-scheduling=dynamic
             -mllvm -polly-scheduling-chunksize=1
             -mllvm -polly-run-dce"
-          printf 'int probe(int a, int b) { return a * b + 1; }\n' > /tmp/polly-probe.c
+          printf 'int probe(int a, int b) { return a * b + 1; }\n' > $RUNNER_TEMP/polly-probe.c
           # shellcheck disable=SC2086
           if ! "$NEUTRON_DIR/bin/clang" -target aarch64-linux-gnu -O2 $POLLY_FLAGS \
-                 -c /tmp/polly-probe.c -o /tmp/polly-probe.o 2>/tmp/polly-probe.err; then
+                 -c $RUNNER_TEMP/polly-probe.c -o $RUNNER_TEMP/polly-probe.o 2>$RUNNER_TEMP/polly-probe.err; then
             echo "::error::This Neutron build does not accept the Polly flags required by CONFIG_LLVM_POLLY"
-            sed -n '1,40p' /tmp/polly-probe.err
+            sed -n '1,40p' $RUNNER_TEMP/polly-probe.err
             {
               echo "## Polly probe failed"
               echo
               echo '```'
-              sed -n '1,40p' /tmp/polly-probe.err
+              sed -n '1,40p' $RUNNER_TEMP/polly-probe.err
               echo '```'
               echo
               echo "Fix: bump \`neutron_tag\` (workflow_dispatch input) or set"
@@ -308,25 +342,16 @@ jobs:
           fi
           echo "Polly flag set accepted"
 
-      - name: Save Neutron Clang
-        if: steps.neutron-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: /home/runner/neutron-clang
-          key: ${{ steps.neutron-cache.outputs.cache-primary-key }}
-
-      - name: Restore ccache
-        if: github.event.inputs.clean_ccache != 'true'
-        id: ccache-restore
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.ccache
-          # Unique snapshots let successful and failed builds refresh cached objects.
-          key: ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-${{ hashFiles('arch/arm64/configs/vendor/xiaomi/miatoll_defconfig', 'build.sh', 'Makefile') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-${{ hashFiles('arch/arm64/configs/vendor/xiaomi/miatoll_defconfig', 'build.sh', 'Makefile') }}-
-            ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-
+      - name: Prepare ccache
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ccache
+          ccache -M "$CCACHE_MAXSIZE"
+          if [ "${{ github.event.inputs.clean_ccache }}" = "true" ]; then
+            ccache -C
+            echo "ccache cleared (clean_ccache = true)"
+          fi
+          ccache -s | head -15 || true
 
       - name: Set up SukiSU-Nova
         run: |
@@ -784,14 +809,6 @@ jobs:
             echo "KPM ${KPM_MODE}: CONFIG_KPM=y in out/.config"
           fi
 
-      - name: Save ccache
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' && steps.ccache-restore.outputs.cache-primary-key != '' }}
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.ccache
-          key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
-
       - name: Package summary
         if: success()
         run: |
@@ -863,7 +880,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           RUNDIR="runs/$(date -u +%Y%m%d-%H%M%S)-run${{ github.run_number }}"
-          WORK=/tmp/logpush
+          WORK="$RUNNER_TEMP/logpush"
           rm -rf "$WORK"; git init -q "$WORK"; cd "$WORK"
           git config user.name  "sixfaced-ci[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
