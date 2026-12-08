@@ -67,7 +67,7 @@ Unified AnyKernel3 package for all Snapdragon 720G (`atoll`) variants running **
 ### Test Environment
 While the unified `miatoll` build supports all four variants above, all telemetry profiling and multi-cycle stability benchmarks are validated on:
 * **Device:** Redmi Note 9 Pro (`joyeuse`) — 6 GB RAM / 64 GB UFS
-* **ROM & GApps:** Project Infinity-X 4.1 Vanilla (Android 17) + BiTGApps Core
+* **ROM & GApps:** Lunarisos 3.14 Gapps (Android 16).
 
 ---
 
