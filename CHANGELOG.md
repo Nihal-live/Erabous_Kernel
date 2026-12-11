@@ -3,6 +3,20 @@
 All notable changes to Erabous Kernel. A section is added automatically for every release
 (from the commits since the previous one); write your own `## [vX.Y.Z]` section first and it is used as written.
 
+## [1.1.1] - 2026-12-11
+
+- Add files via upload (c3a2e5b)
+- Add files via upload (85311b8)
+- Update README.md (01a661d)
+- Update README.md (6bb7244)
+- Add files via upload (ae78f44)
+- Add files via upload (bc80c98)
+- Add files via upload (ccaf07f)
+- Add files via upload (cede1ad)
+- Delete .github/workflows/build-kernel-skynet.yml (cc553f5)
+- Fix indentation in build-kernel-skynet.yml (98987cb)
+- Update build-kernel-skynet.yml (4378877)
+
 ## [v1.0.1] - 2026-11-30
 
 - Add files via upload (0ec5203)
