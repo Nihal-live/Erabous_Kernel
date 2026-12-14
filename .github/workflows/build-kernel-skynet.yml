@@ -90,6 +90,10 @@ on:
         description: "SukiSU-Nova ref: builtin = latest of the builtin branch | a branch/tag | a commit hash (pinned, reproducible)"
         type: string
         default: builtin
+      ksu_repo:
+        description: "SukiSU Git repository URL (optional; default is upstream Nova)"
+        type: string
+        default: "https://github.com/SukiSU-Nova/SukiSU-Nova"
   # Manual-only: no push trigger. Every run is a deliberate "build this now"
   # decision, so a successful one publishes a release unless release = none (see the
   # "Publish Erabous Kernel per-version release" step).
@@ -104,6 +108,8 @@ permissions:
   contents: write
 
 env:
+  KSU_REPO: ${{ github.event.inputs.ksu_repo || 'https://github.com/SukiSU-Nova/SukiSU-Nova' }}
+  KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin' }}
   NEUTRON_TAG: ${{ github.event.inputs.neutron_tag || '06092026' }}
   NEUTRON_DIR: /home/runner/neutron-clang
   CCACHE_MAXSIZE: 4G
@@ -333,13 +339,16 @@ jobs:
             ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-
 
       - name: Set up SukiSU-Nova
-        env:
-          KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin' }}
         run: |
           set -euo pipefail
-          # Fetches SukiSU-Nova at the pinned commit into KernelSU/, applies the
-          # 4.14 driver ports and adapts the tree's SUSFS hooks to it.
-          bash scripts/ksu-nova-erabous-setup.sh
+          # Preserve setup errors even when compilation has not started.
+          if bash scripts/ksu-nova-erabous-setup.sh 2>&1 | tee "$RUNNER_TEMP/ksu-setup.log"; then
+            :
+          else
+            msg="$(grep -F '[ksu-nova] ERROR:' "$RUNNER_TEMP/ksu-setup.log" | tail -1 || true)"
+            echo "::error::SukiSU setup failed: ${msg:-see setup log in the failure report.}"
+            exit 1
+          fi
           echo "KSU_COMMIT=$(git -C KernelSU log -1 --format=%h)" >> "$GITHUB_ENV"
           test -e drivers/kernelsu/Makefile || {
             echo "::error::drivers/kernelsu is not a usable symlink to ../KernelSU/kernel"
@@ -842,6 +851,13 @@ jobs:
             echo "- date    : $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
             echo "- clang   : $("$NEUTRON_DIR/bin/clang" --version 2>/dev/null | head -1)"
             echo
+            if [ -s "$RUNNER_TEMP/ksu-setup.log" ]; then
+              echo "## SukiSU setup log"
+              echo '```'
+              tail -n 250 "$RUNNER_TEMP/ksu-setup.log"
+              echo '```'
+              echo
+            fi
             echo "## Extracted errors (last 300 matches)"
             echo '```'
             grep -nE "error:|Error [0-9]+|fatal error|undefined (reference|symbol)|No rule to make target|ld\.lld:|Segmentation" \

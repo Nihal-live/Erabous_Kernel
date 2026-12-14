@@ -90,7 +90,7 @@ resolve_ref() {
     local out
     out=$(git ls-remote "$KSU_REPO" \
             "refs/heads/$KSU_REF" "refs/tags/$KSU_REF" "refs/tags/$KSU_REF^{}" \
-            2>/dev/null) || return 0
+            2>/dev/null) || die "cannot query $KSU_REPO (network, TLS, or repository access failure)"
     printf '%s\n' "$out" | awk 'NR==1{print $1}'
 }
 
@@ -154,6 +154,14 @@ fi
 
 [[ -f "$KSU_DIR/kernel/Kconfig" ]] || die "$KSU_DIR/kernel/Kconfig missing"
 [[ -f "$KSU_DIR/kernel/Makefile" ]] || die "$KSU_DIR/kernel/Makefile missing"
+
+# The inline-hook port below is tied to the older Nova driver interface. Do not
+# patch the kernel tree when a newer layout cannot satisfy those assumptions:
+# its Kconfig and hook signatures require a separate, tested 4.14/SUSFS port.
+[[ -f "$KSU_DIR/kernel/kernel_includes.h" ]] || die \
+    "unsupported driver layout: kernel/kernel_includes.h is missing; this SukiSU main needs a 4.14/SUSFS hook port"
+grep -qE '^[[:space:]]*config[[:space:]]+KSU_SUSFS([[:space:]]|$)' "$KSU_DIR/kernel/Kconfig" || die \
+    "unsupported driver hook API: KSU_SUSFS inline-hook mode is missing; do not build until the kernel/driver hooks are ported"
 
 # ------------------------------------------------------------ 2. KSU wiring ---
 #
@@ -270,8 +278,14 @@ EOF
 fi
 [[ -f include/uapi/linux/mount.h ]] || die "include/uapi/linux/mount.h still missing"
 
+# Newer drivers keep the runner rules in Kbuild rather than Makefile.
+RUNNER_BUILD_FILE="$KSU_DIR/kernel/Makefile"
+if [[ -f "$KSU_DIR/kernel/Kbuild" ]] && grep -q 'KSU_RUNNER_CFLAGS' "$KSU_DIR/kernel/Kbuild"; then
+    RUNNER_BUILD_FILE="$KSU_DIR/kernel/Kbuild"
+fi
+
 if [[ "$MODE" != check ]]; then
-    python3 - "$KSU_DIR/kernel/Makefile" <<'PY'
+    python3 - "$RUNNER_BUILD_FILE" <<'PY'
 import sys
 
 path = sys.argv[1]
@@ -294,7 +308,7 @@ else:
 PY
 fi
 
-grep -q '\-I\$(srctree)/include/uapi' "$KSU_DIR/kernel/Makefile" \
+grep -q '\-I\$(srctree)/include/uapi' "$RUNNER_BUILD_FILE" \
     || die "preinit runner UAPI include fix did not land"
 ok "preinit runner sees \$(srctree)/include/uapi (linux/mount.h fix)"
 
