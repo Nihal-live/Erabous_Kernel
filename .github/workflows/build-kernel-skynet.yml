@@ -561,6 +561,12 @@ jobs:
               line="${line//'%'/'%25'}"
               echo "::error::$line"
             done || true
+            if ! grep -qE 'fatal error:|error:|undefined (reference|symbol)|No rule to make target' "$RUNNER_TEMP/build.log"; then
+              tail -15 "$RUNNER_TEMP/build.log" | while IFS= read -r line; do
+                line="${line//'%'/'%25'}"
+                echo "::error::$line"
+              done
+            fi
             exit 1
           fi
 
