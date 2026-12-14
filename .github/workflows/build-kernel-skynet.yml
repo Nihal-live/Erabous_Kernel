@@ -12,8 +12,8 @@
 #     version on its own dedicated release page (releases/tag/<version>) with
 #     per-version changelog (CHANGELOG.md plus the preserved upstream
 #     ORIGINAL_CHANGELOG.md) & SHA-256 checksums.
-#   * SukiSU-Nova is NOT vendored: drivers/kernelsu is a symlink to
-#     ../KernelSU/kernel, and the driver is cloned at a pinned commit by
+#   * SukiSU is NOT vendored: drivers/kernelsu is a symlink to
+#     ../KernelSU/kernel, and the driver is cloned from GitLab builtin by
 #     scripts/ksu-nova-erabous-setup.sh.
 #   * KPM: build.sh injects the KernelPatch payload into the built Image
 #     (kpm_inject); the verify step checks it actually happened.
@@ -34,7 +34,7 @@ on:
       manager:
         description: "Manager APK: upstream = attach the APK matching this kernel's SukiSU-Nova commit | tree = trust and attach the APK(s) in manager/ | link = trust and attach manager_apk_url | none = kernel zip only"
         type: choice
-        default: upstream
+        default: none
         options:
           - upstream
           - tree
@@ -87,9 +87,13 @@ on:
         type: boolean
         default: true
       ksu_ref:
-        description: "SukiSU-Nova ref: builtin = latest of the builtin branch | a branch/tag | a commit hash (pinned, reproducible)"
+        description: "SukiSU ref: builtin (manual inline hooks) | another branch/tag | pinned commit"
         type: string
         default: builtin
+      ksu_repo:
+        description: "SukiSU Git repository URL (default is the GitLab source)"
+        type: string
+        default: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
   # Manual-only: no push trigger. Every run is a deliberate "build this now"
   # decision, so a successful one publishes a release unless release = none (see the
   # "Publish Erabous Kernel per-version release" step).
@@ -104,6 +108,8 @@ permissions:
   contents: write
 
 env:
+  KSU_REPO: ${{ github.event.inputs.ksu_repo || 'https://git.zako.shirkneko.top:20004/shirkneko/SukiSU' }}
+  KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin' }}
   NEUTRON_TAG: ${{ github.event.inputs.neutron_tag || '06092026' }}
   NEUTRON_DIR: /home/runner/neutron-clang
   CCACHE_MAXSIZE: 4G
@@ -333,14 +339,18 @@ jobs:
             ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-
 
       - name: Set up SukiSU-Nova
-        env:
-          KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin' }}
         run: |
           set -euo pipefail
-          # Fetches SukiSU-Nova at the pinned commit into KernelSU/, applies the
-          # 4.14 driver ports and adapts the tree's SUSFS hooks to it.
-          bash scripts/ksu-nova-erabous-setup.sh
+          # Preserve setup errors even when compilation has not started.
+          if bash scripts/ksu-nova-erabous-setup.sh 2>&1 | tee "$RUNNER_TEMP/ksu-setup.log"; then
+            :
+          else
+            msg="$(grep -E '^\[ksu-(nova|builtin)\] ERROR:' "$RUNNER_TEMP/ksu-setup.log" | tail -1 || true)"
+            echo "::error::SukiSU setup failed: ${msg:-see setup log in the failure report.}"
+            exit 1
+          fi
           echo "KSU_COMMIT=$(git -C KernelSU log -1 --format=%h)" >> "$GITHUB_ENV"
+          echo "::notice::SukiSU resolved commit: $(git -C KernelSU rev-parse HEAD)"
           test -e drivers/kernelsu/Makefile || {
             echo "::error::drivers/kernelsu is not a usable symlink to ../KernelSU/kernel"
             exit 1
@@ -531,7 +541,21 @@ jobs:
           chmod +x build.sh
           # build.sh reuses $NEUTRON_DIR when bin/clang is present (no re-download)
           # and skips the clone above because KernelSU/.git already exists
-          ./build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
+          if ./build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+            :
+          else
+            grep -E 'fatal error:|error:|undefined (reference|symbol)|No rule to make target' "$RUNNER_TEMP/build.log" | head -20 | while IFS= read -r line; do
+              line="${line//'%'/'%25'}"
+              echo "::error::$line"
+            done || true
+            if ! grep -qE 'fatal error:|error:|undefined (reference|symbol)|No rule to make target' "$RUNNER_TEMP/build.log"; then
+              tail -15 "$RUNNER_TEMP/build.log" | while IFS= read -r line; do
+                line="${line//'%'/'%25'}"
+                echo "::error::$line"
+              done
+            fi
+            exit 1
+          fi
 
       # Confirm the custom key is in the driver's trusted-key table that was compiled.
       - name: Verify manager signature pin
@@ -629,6 +653,21 @@ jobs:
             fi
           done
 
+          # Current builtin exposes an explicit inline selector. Verify it when
+          # available and reject the alternate syscall-table hook backends.
+          if grep -q '^config KSU_SUSFS_INLINE_HOOK$' KernelSU/kernel/Kconfig; then
+            if ! grep -qx 'CONFIG_KSU_SUSFS_INLINE_HOOK=y' out/.config; then
+              echo '::error::current builtin SUSFS inline hook backend is disabled'
+              fail=1
+            fi
+            for sym in CONFIG_KSU_TAMPER_SYSCALL_TABLE CONFIG_KSU_HACK_ARM64_BRANCH_LINK; do
+              if grep -qx "$sym=y" out/.config; then
+                echo "::error::$sym must stay off with SUSFS inline hooks"
+                fail=1
+              fi
+            done
+          fi
+
           # These two SUSFS options are intentionally not enabled; assert they stay absent.
           for sym in CONFIG_KSU_SUSFS_TRY_UMOUNT CONFIG_KSU_SUSFS_SUS_MEMFD; do
             if grep -qx "$sym=y" out/.config; then
@@ -696,7 +735,6 @@ jobs:
             "fs/open.c:ksu_handle_faccessat(&dfd, &fname" \
             "fs/stat.c:ksu_handle_stat(&dfd, &fname" \
             "fs/stat.c:ksu_handle_vfs_fstat(fd, &stat->size)" \
-            "fs/read_write.c:ksu_handle_sys_read(fd, &buf, &count)" \
             "kernel/sys.c:ksu_handle_setresuid(ruid, euid, suid)" \
             "kernel/reboot.c:ksu_handle_sys_reboot(magic1, magic2" \
             "drivers/input/input.c:ksu_handle_input_handle_event(&type, &code"; do
@@ -709,6 +747,20 @@ jobs:
               fail=1
             fi
           done
+
+          # The older driver takes fd, buffer and count; the current builtin
+          # unity driver takes only fd. Validate the call against its ABI.
+          if grep -qF 'void ksu_handle_sys_read(unsigned int fd)' KernelSU/kernel/runtime/ksud_integration.c; then
+            read_hook='ksu_handle_sys_read(fd);'
+          else
+            read_hook='ksu_handle_sys_read(fd, &buf, &count);'
+          fi
+          if grep -qF "$read_hook" fs/read_write.c; then
+            echo "  ok   fs/read_write.c -> $read_hook"
+          else
+            echo "::error::manual read hook does not match selected driver ABI: $read_hook"
+            fail=1
+          fi
 
           # KPM is optional (defconfig CONFIG_KPM). Only assert its two halves -
           # the wrapper stubs compiled into the kernel, and the KernelPatch
@@ -842,6 +894,13 @@ jobs:
             echo "- date    : $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
             echo "- clang   : $("$NEUTRON_DIR/bin/clang" --version 2>/dev/null | head -1)"
             echo
+            if [ -s "$RUNNER_TEMP/ksu-setup.log" ]; then
+              echo "## SukiSU setup log"
+              echo '```'
+              tail -n 250 "$RUNNER_TEMP/ksu-setup.log"
+              echo '```'
+              echo
+            fi
             echo "## Extracted errors (last 300 matches)"
             echo '```'
             grep -nE "error:|Error [0-9]+|fatal error|undefined (reference|symbol)|No rule to make target|ld\.lld:|Segmentation" \
