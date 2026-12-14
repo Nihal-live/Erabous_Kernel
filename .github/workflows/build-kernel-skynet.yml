@@ -94,6 +94,10 @@ on:
         description: "SukiSU Git repository URL (optional; default is upstream Nova)"
         type: string
         default: "https://github.com/SukiSU-Nova/SukiSU-Nova"
+      ksu_main_diagnostic:
+        description: "Compile-only port investigation (SUSFS disabled; never release or flash)"
+        type: boolean
+        default: false
   # Manual-only: no push trigger. Every run is a deliberate "build this now"
   # decision, so a successful one publishes a release unless release = none (see the
   # "Publish Erabous Kernel per-version release" step).
@@ -109,6 +113,7 @@ permissions:
 
 env:
   KSU_REPO: ${{ github.event.inputs.ksu_repo || 'https://github.com/SukiSU-Nova/SukiSU-Nova' }}
+  KSU_SETUP_SCRIPT: ${{ github.event.inputs.ksu_main_diagnostic == 'true' && 'scripts/ksu-main-diagnostic.sh' || 'scripts/ksu-nova-erabous-setup.sh' }}
   KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin' }}
   NEUTRON_TAG: ${{ github.event.inputs.neutron_tag || '06092026' }}
   NEUTRON_DIR: /home/runner/neutron-clang
@@ -342,7 +347,13 @@ jobs:
         run: |
           set -euo pipefail
           # Preserve setup errors even when compilation has not started.
-          if bash scripts/ksu-nova-erabous-setup.sh 2>&1 | tee "$RUNNER_TEMP/ksu-setup.log"; then
+          if [ "$KSU_SETUP_SCRIPT" = scripts/ksu-main-diagnostic.sh ]; then
+            [ "${{ github.event.inputs.release }}" = none ] && [ "$KPM_MODE" = off ] || {
+              echo '::error::Diagnostic builds require release=none and kpm=off.'
+              exit 1
+            }
+          fi
+          if bash "$KSU_SETUP_SCRIPT" 2>&1 | tee "$RUNNER_TEMP/ksu-setup.log"; then
             :
           else
             msg="$(grep -F '[ksu-nova] ERROR:' "$RUNNER_TEMP/ksu-setup.log" | tail -1 || true)"
@@ -540,7 +551,18 @@ jobs:
           chmod +x build.sh
           # build.sh reuses $NEUTRON_DIR when bin/clang is present (no re-download)
           # and skips the clone above because KernelSU/.git already exists
-          ./build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
+          if ./build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+            if [ "$KSU_SETUP_SCRIPT" = scripts/ksu-main-diagnostic.sh ]; then
+              echo '::error::Compile probe only: SUSFS is disabled; do not publish or flash this build.'
+              exit 1
+            fi
+          else
+            grep -E 'fatal error:|error:|undefined (reference|symbol)|No rule to make target' "$RUNNER_TEMP/build.log" | head -20 | while IFS= read -r line; do
+              line="${line//'%'/'%25'}"
+              echo "::error::$line"
+            done || true
+            exit 1
+          fi
 
       # Confirm the custom key is in the driver's trusted-key table that was compiled.
       - name: Verify manager signature pin
