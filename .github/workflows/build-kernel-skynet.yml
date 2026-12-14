@@ -734,7 +734,6 @@ jobs:
             "fs/open.c:ksu_handle_faccessat(&dfd, &fname" \
             "fs/stat.c:ksu_handle_stat(&dfd, &fname" \
             "fs/stat.c:ksu_handle_vfs_fstat(fd, &stat->size)" \
-            "fs/read_write.c:ksu_handle_sys_read(fd, &buf, &count)" \
             "kernel/sys.c:ksu_handle_setresuid(ruid, euid, suid)" \
             "kernel/reboot.c:ksu_handle_sys_reboot(magic1, magic2" \
             "drivers/input/input.c:ksu_handle_input_handle_event(&type, &code"; do
@@ -747,6 +746,20 @@ jobs:
               fail=1
             fi
           done
+
+          # The older driver takes fd, buffer and count; the current builtin
+          # unity driver takes only fd. Validate the call against its ABI.
+          if grep -qF 'void ksu_handle_sys_read(unsigned int fd)' KernelSU/kernel/runtime/ksud_integration.c; then
+            read_hook='ksu_handle_sys_read(fd);'
+          else
+            read_hook='ksu_handle_sys_read(fd, &buf, &count);'
+          fi
+          if grep -qF "$read_hook" fs/read_write.c; then
+            echo "  ok   fs/read_write.c -> $read_hook"
+          else
+            echo "::error::manual read hook does not match selected driver ABI: $read_hook"
+            fail=1
+          fi
 
           # KPM is optional (defconfig CONFIG_KPM). Only assert its two halves -
           # the wrapper stubs compiled into the kernel, and the KernelPatch
