@@ -69,6 +69,41 @@ elif new not in s:
 s = s.replace('ksu_handle_sys_read(fd, &buf, &count);', 'ksu_handle_sys_read(fd);')
 p.write_text(s)
 PYCODE
+    # The current driver also supports newer SUSFS revisions. Erabous v2.4
+    # lacks the optional sus-path UID command, but has the priority filter.
+    python3 - "$KSU_DIR" <<'PYCODE'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1]) / 'kernel'
+p = root / 'supercall/supercall.c'
+s = p.read_text()
+old = ('\t\tcase CMD_SUSFS_SET_SUS_PATH_UID_FILTER:\n'
+       '\t\t\tsusfs_set_sus_path_uid_filter(arg);\n'
+       '\t\t\treturn 0;\n')
+new = '#ifdef CMD_SUSFS_SET_SUS_PATH_UID_FILTER\n' + old + '#endif\n'
+if new not in s:
+    if old not in s:
+        raise SystemExit('SUSFS UID filter command anchor changed')
+    s = s.replace(old, new, 1)
+    p.write_text(s)
+p = root / 'manager/pkg_observer.c'
+s = p.read_text()
+old = ('#if defined(CONFIG_KSU_SUSFS_SUS_PATH) \n'
+       '\t// Renew the sus path uid bitmap filter after packages.list changed\n'
+       '\tsusfs_parse_sus_path_app_strings();\n'
+       '#endif // CONFIG_KSU_SUSFS_SUS_PATH\n')
+new = ('#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER\n'
+       '\tsusfs_parse_priority_app_strings();\n'
+       '#endif\n'
+       '#if defined(CONFIG_KSU_SUSFS_SUS_PATH) && defined(CMD_SUSFS_SET_SUS_PATH_UID_FILTER)\n'
+       '\tsusfs_parse_sus_path_app_strings();\n'
+       '#endif\n')
+if old in s:
+    s = s.replace(old, new, 1)
+    p.write_text(s)
+elif new not in s:
+    raise SystemExit('SUSFS package observer anchor changed')
+PYCODE
     python3 - security/selinux/hooks.c security/selinux/selinuxfs.c <<'PY'
 import re
 import sys
