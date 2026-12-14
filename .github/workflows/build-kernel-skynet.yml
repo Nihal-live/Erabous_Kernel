@@ -12,8 +12,8 @@
 #     version on its own dedicated release page (releases/tag/<version>) with
 #     per-version changelog (CHANGELOG.md plus the preserved upstream
 #     ORIGINAL_CHANGELOG.md) & SHA-256 checksums.
-#   * SukiSU-Nova is NOT vendored: drivers/kernelsu is a symlink to
-#     ../KernelSU/kernel, and the driver is cloned at a pinned commit by
+#   * SukiSU is NOT vendored: drivers/kernelsu is a symlink to
+#     ../KernelSU/kernel, and the driver is cloned from GitLab builtin-old by
 #     scripts/ksu-nova-erabous-setup.sh.
 #   * KPM: build.sh injects the KernelPatch payload into the built Image
 #     (kpm_inject); the verify step checks it actually happened.
@@ -34,7 +34,7 @@ on:
       manager:
         description: "Manager APK: upstream = attach the APK matching this kernel's SukiSU-Nova commit | tree = trust and attach the APK(s) in manager/ | link = trust and attach manager_apk_url | none = kernel zip only"
         type: choice
-        default: upstream
+        default: none
         options:
           - upstream
           - tree
@@ -87,13 +87,13 @@ on:
         type: boolean
         default: true
       ksu_ref:
-        description: "SukiSU-Nova ref: builtin = latest of the builtin branch | a branch/tag | a commit hash (pinned, reproducible)"
+        description: "SukiSU ref: builtin-old (4.14-compatible) | another branch/tag | pinned commit"
         type: string
-        default: builtin
+        default: builtin-old
       ksu_repo:
-        description: "SukiSU Git repository URL (optional; default is upstream Nova)"
+        description: "SukiSU Git repository URL (default is the GitLab source)"
         type: string
-        default: "https://github.com/SukiSU-Nova/SukiSU-Nova"
+        default: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
       ksu_main_diagnostic:
         description: "Compile-only port investigation (SUSFS disabled; never release or flash)"
         type: boolean
@@ -112,9 +112,9 @@ permissions:
   contents: write
 
 env:
-  KSU_REPO: ${{ github.event.inputs.ksu_repo || 'https://github.com/SukiSU-Nova/SukiSU-Nova' }}
+  KSU_REPO: ${{ github.event.inputs.ksu_repo || 'https://git.zako.shirkneko.top:20004/shirkneko/SukiSU' }}
   KSU_SETUP_SCRIPT: ${{ github.event.inputs.ksu_main_diagnostic == 'true' && 'scripts/ksu-main-diagnostic.sh' || 'scripts/ksu-nova-erabous-setup.sh' }}
-  KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin' }}
+  KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin-old' }}
   NEUTRON_TAG: ${{ github.event.inputs.neutron_tag || '06092026' }}
   NEUTRON_DIR: /home/runner/neutron-clang
   CCACHE_MAXSIZE: 4G
@@ -361,6 +361,7 @@ jobs:
             exit 1
           fi
           echo "KSU_COMMIT=$(git -C KernelSU log -1 --format=%h)" >> "$GITHUB_ENV"
+          echo "::notice::SukiSU resolved commit: $(git -C KernelSU rev-parse HEAD)"
           test -e drivers/kernelsu/Makefile || {
             echo "::error::drivers/kernelsu is not a usable symlink to ../KernelSU/kernel"
             exit 1

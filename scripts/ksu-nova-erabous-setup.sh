@@ -12,7 +12,7 @@
 #   ./scripts/ksu-nova-erabous-setup.sh --check    verify only, change nothing
 #
 # WHAT GETS INSTALLED
-#   SukiSU-Nova (branch `builtin`) at a pinned commit -- the source-integrated
+#   SukiSU (GitLab branch `builtin-old`, unless overridden) -- the source-integrated
 #   tree, i.e. the kernel calls ksu_handle_*() directly instead of relying on
 #   kprobes (kprobes are unreliable on 4.x).
 #
@@ -47,12 +47,10 @@ else
     KERNEL_DIR="$REPO_ROOT/kernel"
 fi
 
-KSU_REPO="${KSU_REPO:-https://github.com/SukiSU-Nova/SukiSU-Nova}"
-# Pinned 2026-11-16, "bump Version Number". Override with a tag or another
-# commit if you know what you are doing; a branch name is accepted too, but it
-# makes the build non-reproducible and the log will say so.
-# Known-good pin: 4bec532dd447e2852aa8932afa768255350c103a (2026-11-16)
-KSU_REF="${KSU_REF:-builtin}"
+KSU_REPO="${KSU_REPO:-https://git.zako.shirkneko.top:20004/shirkneko/SukiSU}"
+# builtin-old is compatible with this 4.14 inline-hook/SUSFS port. The branch
+# moves; set KSU_REF to a validated full commit for reproducible releases.
+KSU_REF="${KSU_REF:-builtin-old}"
 KSU_DIR="${KSU_DIR:-KernelSU}"
 
 DEFCONFIG="${DEFCONFIG:-arch/arm64/configs/vendor/xiaomi/miatoll_defconfig}"
