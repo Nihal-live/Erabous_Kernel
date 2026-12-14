@@ -38,6 +38,46 @@ s = p.read_text()
 if '#include <linux/pgtable.h>' in s:
     s = s.replace('#include <linux/pgtable.h>', '#include <asm/pgtable.h> /* 4.14 compile probe */', 1)
     p.write_text(s)
+p = Path('KernelSU/kernel/infra/seccomp_cache.c')
+s = p.read_text()
+if 'KSU_414_DIAGNOSTIC_NO_SECCOMP_CACHE' not in s:
+    # Erabous 4.14's struct seccomp_filter has no action cache at all.
+    s = ('/* KSU_414_DIAGNOSTIC_NO_SECCOMP_CACHE */\n'
+         '#include "infra/seccomp_cache.h"\n'
+         '#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)\n'
+         'void ksu_seccomp_clear_cache(struct seccomp_filter *f, int nr) {}\n'
+         'void ksu_seccomp_allow_cache(struct seccomp_filter *f, int nr) {}\n'
+         '#else\n' + s + '\n#endif\n')
+    s = '#include <linux/version.h>\n' + s
+    p.write_text(s)
+p = Path('KernelSU/kernel/hook/arm64/patch_memory.c')
+s = p.read_text()
+s = s.replace('__pte_to_phys(*pte)', '(pte_pfn(*pte) << PAGE_SHIFT)')
+s = s.replace('__flush_icache_range(start, end)', 'flush_icache_range(start, end)')
+s = s.replace('copy_to_kernel_nofault(map, src, len)', 'probe_kernel_write(map, src, len)')
+p.write_text(s)
+p = Path('KernelSU/kernel/manager/pkg_observer.c')
+s = p.read_text()
+anchor = 'static const struct fsnotify_ops ksu_ops = {\n    .handle_inode_event = ksu_handle_inode_event,'
+wrapper = """/* KSU_414_DIAGNOSTIC_FSNOTIFY: adapt the legacy callback signature. */
+static int ksu_414_handle_event(struct fsnotify_group *group, struct inode *inode,
+    struct fsnotify_mark *inode_mark, struct fsnotify_mark *mount_mark, u32 mask,
+    const void *data, int data_type, const unsigned char *name, u32 cookie,
+    struct fsnotify_iter_info *iter_info)
+{
+    struct qstr q;
+    if (!name) return 0;
+    q.name = name;
+    q.len = strlen(name);
+    return ksu_handle_inode_event(inode_mark, mask, inode, NULL, &q, cookie);
+}
+static const struct fsnotify_ops ksu_ops = {
+    .handle_event = ksu_414_handle_event,"""
+if 'KSU_414_DIAGNOSTIC_FSNOTIFY' not in s:
+    if anchor not in s:
+        raise SystemExit('fsnotify callback anchor changed')
+    s = s.replace(anchor, wrapper, 1)
+    p.write_text(s)
 p = Path('KernelSU/kernel/core/init.c')
 s = p.read_text()
 anchor = 'MODULE_LICENSE("GPL");'
@@ -47,6 +87,11 @@ if 'KSU_414_DIAGNOSTIC_IMPORT_NS' not in s:
     s = s.replace(anchor, '/* KSU_414_DIAGNOSTIC_IMPORT_NS: old kernel has no namespaces. */\n#ifndef MODULE_IMPORT_NS\n#define MODULE_IMPORT_NS(ns)\n#endif\n' + anchor, 1)
     p.write_text(s)
 PYCODE
+# Reuse the original setup script's standard UAPI mount header.
+if [[ ! -f include/uapi/linux/mount.h ]]; then
+    awk '/cat > include\/uapi\/linux\/mount.h <<.EOF./ {copy=1;next} copy && /^EOF$/ {exit} copy {print}' scripts/ksu-nova-erabous-setup.sh > include/uapi/linux/mount.h
+    grep -q _UAPI_LINUX_MOUNT_H include/uapi/linux/mount.h || { echo 'mount header extraction failed' >&2; exit 1; }
+fi
 # The driver requires kprobes and does not implement the old inline-hook API.
 # Disable SUSFS only for this disposable compile probe, never a release.
 sed -i -E '/^CONFIG_KSU_SUSFS(=|_)/d; /^# CONFIG_KPROBES is not set$/d; /^CONFIG_KPROBES=/d' "$config"

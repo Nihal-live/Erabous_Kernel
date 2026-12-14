@@ -226,6 +226,11 @@ MAKE_KEEP_GOING=""
 if [ "${KSU_SETUP_SCRIPT:-}" = scripts/ksu-main-diagnostic.sh ]; then
     MAKE_GOAL="drivers/kernelsu/"
     MAKE_KEEP_GOING="-k"
+    # The full kernel build normally generates these SELinux headers before
+    # drivers use them; a driver-only goal must generate them explicitly.
+    make O=out ARCH=arm64 scripts/selinux/genheaders/ || exit 1
+    mkdir -p out/security/selinux
+    out/scripts/selinux/genheaders/genheaders out/security/selinux/flask.h out/security/selinux/av_permissions.h || exit 1
 fi
 # slight overcommit: clang jobs stall on I/O; +2 keeps the vCPUs saturated
 make ${MAKE_KEEP_GOING} -j$(( $(nproc --all) + 2 )) O=out \
