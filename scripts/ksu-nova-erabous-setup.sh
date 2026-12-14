@@ -51,7 +51,8 @@ KSU_REPO="${KSU_REPO:-https://github.com/SukiSU-Nova/SukiSU-Nova}"
 # Pinned 2026-11-16, "bump Version Number". Override with a tag or another
 # commit if you know what you are doing; a branch name is accepted too, but it
 # makes the build non-reproducible and the log will say so.
-KSU_REF="${KSU_REF:-4bec532dd447e2852aa8932afa768255350c103a}"
+# Known-good pin: 4bec532dd447e2852aa8932afa768255350c103a (2026-11-16)
+KSU_REF="${KSU_REF:-builtin}"
 KSU_DIR="${KSU_DIR:-KernelSU}"
 
 DEFCONFIG="${DEFCONFIG:-arch/arm64/configs/vendor/xiaomi/miatoll_defconfig}"
