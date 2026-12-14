@@ -160,7 +160,9 @@ rm -rf AnyKernel
 # tree's existing SUSFS hooks to it. It is idempotent, so running it here after
 # CI already ran it only re-verifies.
 # ---------------------------------------------------------------------------
-bash scripts/ksu-nova-erabous-setup.sh || { echo " Failed to set up SukiSU-Nova"; exit 1; }
+bash scripts/ksu-nova-erabous-setup.sh || { echo " Failed to set up SukiSU"; exit 1; }
+# Use the requested driver display label, not the kernel CI branch.
+export KSU_BUILD_REF="${KSU_BUILD_REF:-izuna}"
 if [ ! -e drivers/kernelsu/Makefile ]; then
     echo "ERROR: drivers/kernelsu is not a usable symlink to ../KernelSU/kernel." >&2
     echo "       Check this tree out on a filesystem with symlink support." >&2

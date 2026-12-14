@@ -12,7 +12,7 @@
 #   ./scripts/ksu-nova-erabous-setup.sh --check    verify only, change nothing
 #
 # WHAT GETS INSTALLED
-#   SukiSU-Nova (branch `builtin`) at a pinned commit -- the source-integrated
+#   SukiSU (GitLab branch `builtin`, unless overridden) -- the source-integrated
 #   tree, i.e. the kernel calls ksu_handle_*() directly instead of relying on
 #   kprobes (kprobes are unreliable on 4.x).
 #
@@ -47,11 +47,9 @@ else
     KERNEL_DIR="$REPO_ROOT/kernel"
 fi
 
-KSU_REPO="${KSU_REPO:-https://github.com/SukiSU-Nova/SukiSU-Nova}"
-# Pinned 2026-11-16, "bump Version Number". Override with a tag or another
-# commit if you know what you are doing; a branch name is accepted too, but it
-# makes the build non-reproducible and the log will say so.
-# Known-good pin: 4bec532dd447e2852aa8932afa768255350c103a (2026-11-16)
+KSU_REPO="${KSU_REPO:-https://git.zako.shirkneko.top:20004/shirkneko/SukiSU}"
+# builtin provides the manual inline hooks used by this 4.14 port. The branch
+# moves; set KSU_REF to a validated full commit for reproducible releases.
 KSU_REF="${KSU_REF:-builtin}"
 KSU_DIR="${KSU_DIR:-KernelSU}"
 
@@ -90,7 +88,7 @@ resolve_ref() {
     local out
     out=$(git ls-remote "$KSU_REPO" \
             "refs/heads/$KSU_REF" "refs/tags/$KSU_REF" "refs/tags/$KSU_REF^{}" \
-            2>/dev/null) || return 0
+            2>/dev/null) || die "cannot query $KSU_REPO (network, TLS, or repository access failure)"
     printf '%s\n' "$out" | awk 'NR==1{print $1}'
 }
 
@@ -154,6 +152,24 @@ fi
 
 [[ -f "$KSU_DIR/kernel/Kconfig" ]] || die "$KSU_DIR/kernel/Kconfig missing"
 [[ -f "$KSU_DIR/kernel/Makefile" ]] || die "$KSU_DIR/kernel/Makefile missing"
+
+# The current builtin branch has a reorganized unity build and a different
+# 4.14 hook ABI; never apply the older builtin-old adaptation to it.
+if [[ -f "$KSU_DIR/kernel/core/unity.h" ]] && grep -qE '^[[:space:]]*config[[:space:]]+KSU_SUSFS([[:space:]]|$)' "$KSU_DIR/kernel/Kconfig"; then
+    export KSU_DIR DEFCONFIG
+    if [[ "$MODE" == check ]]; then
+        exec bash scripts/ksu-builtin-current-setup.sh --check
+    fi
+    exec bash scripts/ksu-builtin-current-setup.sh
+fi
+
+# The inline-hook port below is tied to the older Nova driver interface. Do not
+# patch the kernel tree when a newer layout cannot satisfy those assumptions:
+# its Kconfig and hook signatures require a separate, tested 4.14/SUSFS port.
+[[ -f "$KSU_DIR/kernel/kernel_includes.h" ]] || die \
+    "unsupported driver layout: kernel/kernel_includes.h is missing; this SukiSU main needs a 4.14/SUSFS hook port"
+grep -qE '^[[:space:]]*config[[:space:]]+KSU_SUSFS([[:space:]]|$)' "$KSU_DIR/kernel/Kconfig" || die \
+    "unsupported driver hook API: KSU_SUSFS inline-hook mode is missing; do not build until the kernel/driver hooks are ported"
 
 # ------------------------------------------------------------ 2. KSU wiring ---
 #
@@ -270,8 +286,14 @@ EOF
 fi
 [[ -f include/uapi/linux/mount.h ]] || die "include/uapi/linux/mount.h still missing"
 
+# Newer drivers keep the runner rules in Kbuild rather than Makefile.
+RUNNER_BUILD_FILE="$KSU_DIR/kernel/Makefile"
+if [[ -f "$KSU_DIR/kernel/Kbuild" ]] && grep -q 'KSU_RUNNER_CFLAGS' "$KSU_DIR/kernel/Kbuild"; then
+    RUNNER_BUILD_FILE="$KSU_DIR/kernel/Kbuild"
+fi
+
 if [[ "$MODE" != check ]]; then
-    python3 - "$KSU_DIR/kernel/Makefile" <<'PY'
+    python3 - "$RUNNER_BUILD_FILE" <<'PY'
 import sys
 
 path = sys.argv[1]
@@ -294,7 +316,7 @@ else:
 PY
 fi
 
-grep -q '\-I\$(srctree)/include/uapi' "$KSU_DIR/kernel/Makefile" \
+grep -q '\-I\$(srctree)/include/uapi' "$RUNNER_BUILD_FILE" \
     || die "preinit runner UAPI include fix did not land"
 ok "preinit runner sees \$(srctree)/include/uapi (linux/mount.h fix)"
 

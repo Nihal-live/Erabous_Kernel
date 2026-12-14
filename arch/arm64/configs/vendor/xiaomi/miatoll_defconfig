@@ -847,17 +847,15 @@ CONFIG_UTS_NS=y
 
 # Required by PSTORE_FTRACE
 
-# SukiSU-Nova `builtin` (SUSFS inline hook mode). In drivers/kernelsu/Kconfig the hooking
-# method is a choice with three entries, and CONFIG_KSU_SUSFS is one of them:
-# setting it is what selects the inline hook, so CONFIG_KSU_MANUAL_HOOK and
-# CONFIG_KSU_TRACEPOINT_HOOK must stay unset (tracepoint is GKI2-only).
+# SukiSU-Nova `builtin` (SUSFS inline hook mode).
+# CONFIG_KSU_SUSFS selects the inline hook backend. The current builtin
+# driver provides CONFIG_KSU_SUSFS_INLINE_HOOK and enables it by default.
 # KPROBES likewise stays off: the hooks are explicit call sites in fs/exec.c,
 # fs/open.c, fs/stat.c, fs/read_write.c, kernel/sys.c, kernel/reboot.c and
 # drivers/input/input.c, guarded by CONFIG_KSU_SUSFS.
 CONFIG_KSU=y
-# KPM: kernel bridge is built in; the KernelPatch payload is injected into the
-# built Image by build.sh (kpm_inject). Needs 64BIT + KALLSYMS_ALL (above).
-CONFIG_KPM=y
+# KPM on current builtin is not yet validated for this 4.14 kernel.
+# CONFIG_KPM is not set
 # SUSFS kernel-side addon (version: SUSFS_VERSION in include/linux/susfs.h). Same set as the sibling branch: every
 # feature is stated explicitly rather than inherited from the Kconfig
 # defaults, so what ships is visible here and survives savedefconfig.
