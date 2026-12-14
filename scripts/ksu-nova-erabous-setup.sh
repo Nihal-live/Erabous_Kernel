@@ -153,6 +153,16 @@ fi
 [[ -f "$KSU_DIR/kernel/Kconfig" ]] || die "$KSU_DIR/kernel/Kconfig missing"
 [[ -f "$KSU_DIR/kernel/Makefile" ]] || die "$KSU_DIR/kernel/Makefile missing"
 
+# The current builtin branch has a reorganized unity build and a different
+# 4.14 hook ABI; never apply the older builtin-old adaptation to it.
+if [[ -f "$KSU_DIR/kernel/core/unity.h" ]] && grep -qE '^[[:space:]]*config[[:space:]]+KSU_SUSFS([[:space:]]|$)' "$KSU_DIR/kernel/Kconfig"; then
+    export KSU_DIR DEFCONFIG
+    if [[ "$MODE" == check ]]; then
+        exec bash scripts/ksu-builtin-current-setup.sh --check
+    fi
+    exec bash scripts/ksu-builtin-current-setup.sh
+fi
+
 # The inline-hook port below is tied to the older Nova driver interface. Do not
 # patch the kernel tree when a newer layout cannot satisfy those assumptions:
 # its Kconfig and hook signatures require a separate, tested 4.14/SUSFS port.
