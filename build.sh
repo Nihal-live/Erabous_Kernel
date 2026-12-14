@@ -160,11 +160,7 @@ rm -rf AnyKernel
 # tree's existing SUSFS hooks to it. It is idempotent, so running it here after
 # CI already ran it only re-verifies.
 # ---------------------------------------------------------------------------
-case "${KSU_SETUP_SCRIPT:-scripts/ksu-nova-erabous-setup.sh}" in
-    scripts/ksu-nova-erabous-setup.sh|scripts/ksu-main-diagnostic.sh) ;;
-    *) echo "ERROR: invalid KSU_SETUP_SCRIPT" >&2; exit 1 ;;
-esac
-bash "${KSU_SETUP_SCRIPT:-scripts/ksu-nova-erabous-setup.sh}" || { echo " Failed to set up SukiSU"; exit 1; }
+bash scripts/ksu-nova-erabous-setup.sh || { echo " Failed to set up SukiSU"; exit 1; }
 if [ ! -e drivers/kernelsu/Makefile ]; then
     echo "ERROR: drivers/kernelsu is not a usable symlink to ../KernelSU/kernel." >&2
     echo "       Check this tree out on a filesystem with symlink support." >&2
@@ -219,26 +215,8 @@ export PATH="${TOOLCHAIN_BIN}:$PATH"
 # multithreaded gzip for Image.gz when pigz is available
 KGZIP_BIN=gzip
 command -v pigz >/dev/null 2>&1 && KGZIP_BIN=pigz
-# A diagnostic compiles only the driver and continues after individual source
-# errors to collect more compatibility failures. It cannot generate an Image.
-MAKE_GOAL=""
-MAKE_KEEP_GOING=""
-if [ "${KSU_SETUP_SCRIPT:-}" = scripts/ksu-main-diagnostic.sh ]; then
-    MAKE_GOAL="drivers/kernelsu/"
-    MAKE_KEEP_GOING="-k"
-    # The full kernel build normally generates these SELinux headers before
-    # drivers use them; a driver-only goal must generate them explicitly.
-    mkdir -p out/security/selinux out/ksu-diagnostic
-    ${HOSTCC:-cc} -Iinclude/uapi -Iinclude -Isecurity/selinux/include \
-        scripts/selinux/genheaders/genheaders.c -o out/ksu-diagnostic/genheaders || {
-        echo "error: failed to compile the SELinux header generator" >&2; exit 1;
-    }
-    out/ksu-diagnostic/genheaders out/security/selinux/flask.h out/security/selinux/av_permissions.h || {
-        echo "error: failed to generate SELinux headers" >&2; exit 1;
-    }
-fi
 # slight overcommit: clang jobs stall on I/O; +2 keeps the vCPUs saturated
-make ${MAKE_KEEP_GOING} -j$(( $(nproc --all) + 2 )) O=out \
+make -j$(( $(nproc --all) + 2 )) O=out \
                       KGZIP=${KGZIP_BIN} \
                       ARCH=arm64 \
                       LLVM=1 \
@@ -256,16 +234,12 @@ make ${MAKE_KEEP_GOING} -j$(( $(nproc --all) + 2 )) O=out \
                       READELF="${TOOLCHAIN_BIN}/llvm-readelf" \
                       STRIP="${TOOLCHAIN_BIN}/llvm-strip" \
                       OBJSIZE="${TOOLCHAIN_BIN}/llvm-size" \
-                      CONFIG_NO_ERROR_ON_MISMATCH=y ${MAKE_GOAL}
+                      CONFIG_NO_ERROR_ON_MISMATCH=y
 rc=$?
 if command -v ccache >/dev/null 2>&1; then ccache -s 2>/dev/null | head -15; fi
 if [ $rc -ne 0 ]; then
 echo " Kernel build failed (make exit code $rc)"
 exit $rc
-fi
-if [ -n "$MAKE_GOAL" ]; then
-    echo "Diagnostic compilation finished; refusing to package a nonfunctional build." >&2
-    exit 1
 fi
 }
 # ---------------------------------------------------------------------------

@@ -13,7 +13,7 @@
 #     per-version changelog (CHANGELOG.md plus the preserved upstream
 #     ORIGINAL_CHANGELOG.md) & SHA-256 checksums.
 #   * SukiSU is NOT vendored: drivers/kernelsu is a symlink to
-#     ../KernelSU/kernel, and the driver is cloned from GitLab builtin-old by
+#     ../KernelSU/kernel, and the driver is cloned from GitLab builtin by
 #     scripts/ksu-nova-erabous-setup.sh.
 #   * KPM: build.sh injects the KernelPatch payload into the built Image
 #     (kpm_inject); the verify step checks it actually happened.
@@ -87,17 +87,13 @@ on:
         type: boolean
         default: true
       ksu_ref:
-        description: "SukiSU ref: builtin-old (4.14-compatible) | another branch/tag | pinned commit"
+        description: "SukiSU ref: builtin (manual inline hooks) | another branch/tag | pinned commit"
         type: string
-        default: builtin-old
+        default: builtin
       ksu_repo:
         description: "SukiSU Git repository URL (default is the GitLab source)"
         type: string
         default: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
-      ksu_main_diagnostic:
-        description: "Compile-only port investigation (SUSFS disabled; never release or flash)"
-        type: boolean
-        default: false
   # Manual-only: no push trigger. Every run is a deliberate "build this now"
   # decision, so a successful one publishes a release unless release = none (see the
   # "Publish Erabous Kernel per-version release" step).
@@ -113,8 +109,7 @@ permissions:
 
 env:
   KSU_REPO: ${{ github.event.inputs.ksu_repo || 'https://git.zako.shirkneko.top:20004/shirkneko/SukiSU' }}
-  KSU_SETUP_SCRIPT: ${{ github.event.inputs.ksu_main_diagnostic == 'true' && 'scripts/ksu-main-diagnostic.sh' || 'scripts/ksu-nova-erabous-setup.sh' }}
-  KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin-old' }}
+  KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin' }}
   NEUTRON_TAG: ${{ github.event.inputs.neutron_tag || '06092026' }}
   NEUTRON_DIR: /home/runner/neutron-clang
   CCACHE_MAXSIZE: 4G
@@ -347,16 +342,10 @@ jobs:
         run: |
           set -euo pipefail
           # Preserve setup errors even when compilation has not started.
-          if [ "$KSU_SETUP_SCRIPT" = scripts/ksu-main-diagnostic.sh ]; then
-            [ "${{ github.event.inputs.release }}" = none ] && [ "$KPM_MODE" = off ] || {
-              echo '::error::Diagnostic builds require release=none and kpm=off.'
-              exit 1
-            }
-          fi
-          if bash "$KSU_SETUP_SCRIPT" 2>&1 | tee "$RUNNER_TEMP/ksu-setup.log"; then
+          if bash scripts/ksu-nova-erabous-setup.sh 2>&1 | tee "$RUNNER_TEMP/ksu-setup.log"; then
             :
           else
-            msg="$(grep -F '[ksu-nova] ERROR:' "$RUNNER_TEMP/ksu-setup.log" | tail -1 || true)"
+            msg="$(grep -E '^\[ksu-(nova|builtin)\] ERROR:' "$RUNNER_TEMP/ksu-setup.log" | tail -1 || true)"
             echo "::error::SukiSU setup failed: ${msg:-see setup log in the failure report.}"
             exit 1
           fi
@@ -553,10 +542,7 @@ jobs:
           # build.sh reuses $NEUTRON_DIR when bin/clang is present (no re-download)
           # and skips the clone above because KernelSU/.git already exists
           if ./build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"; then
-            if [ "$KSU_SETUP_SCRIPT" = scripts/ksu-main-diagnostic.sh ]; then
-              echo '::error::Compile probe only: SUSFS is disabled; do not publish or flash this build.'
-              exit 1
-            fi
+            :
           else
             grep -E 'fatal error:|error:|undefined (reference|symbol)|No rule to make target' "$RUNNER_TEMP/build.log" | head -20 | while IFS= read -r line; do
               line="${line//'%'/'%25'}"
@@ -666,6 +652,21 @@ jobs:
               echo "  ok   $sym off"
             fi
           done
+
+          # Current builtin exposes an explicit inline selector. Verify it when
+          # available and reject the alternate syscall-table hook backends.
+          if grep -q '^config KSU_SUSFS_INLINE_HOOK$' KernelSU/kernel/Kconfig; then
+            if ! grep -qx 'CONFIG_KSU_SUSFS_INLINE_HOOK=y' out/.config; then
+              echo '::error::current builtin SUSFS inline hook backend is disabled'
+              fail=1
+            fi
+            for sym in CONFIG_KSU_TAMPER_SYSCALL_TABLE CONFIG_KSU_HACK_ARM64_BRANCH_LINK; do
+              if grep -qx "$sym=y" out/.config; then
+                echo "::error::$sym must stay off with SUSFS inline hooks"
+                fail=1
+              fi
+            done
+          fi
 
           # These two SUSFS options are intentionally not enabled; assert they stay absent.
           for sym in CONFIG_KSU_SUSFS_TRY_UMOUNT CONFIG_KSU_SUSFS_SUS_MEMFD; do
