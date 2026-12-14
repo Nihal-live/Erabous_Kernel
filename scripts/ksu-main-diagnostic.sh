@@ -33,6 +33,11 @@ if 'KSU_414_DIAGNOSTIC_SYSCALL_TYPE' not in s:
         raise SystemExit('syscall type anchor changed; refusing diagnostic shim')
     s = s.replace(anchor, '#elif defined(__aarch64__)\n/* KSU_414_DIAGNOSTIC_SYSCALL_TYPE: compile probe, NOT ABI compatible. */\ntypedef long (*syscall_fn_t)(const struct pt_regs *);\n' + anchor, 1)
     p.write_text(s)
+p = Path('KernelSU/kernel/feature/sucompat.c')
+s = p.read_text()
+if '#include <linux/pgtable.h>' in s:
+    s = s.replace('#include <linux/pgtable.h>', '#include <asm/pgtable.h> /* 4.14 compile probe */', 1)
+    p.write_text(s)
 p = Path('KernelSU/kernel/core/init.c')
 s = p.read_text()
 anchor = 'MODULE_LICENSE("GPL");'
