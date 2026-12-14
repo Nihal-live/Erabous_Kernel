@@ -78,6 +78,22 @@ if 'KSU_414_DIAGNOSTIC_FSNOTIFY' not in s:
         raise SystemExit('fsnotify callback anchor changed')
     s = s.replace(anchor, wrapper, 1)
     p.write_text(s)
+p = Path('KernelSU/kernel/infra/file_wrapper.c')
+s = p.read_text()
+if 'KSU_414_DIAGNOSTIC_NO_IOPOLL' not in s:
+    a = s.index('#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)\nstatic int ksu_wrapper_iopoll')
+    b = s.index('#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)\nstatic int ksu_wrapper_iterate', a)
+    s = s[:a] + '/* KSU_414_DIAGNOSTIC_NO_IOPOLL */\n#if 0\n' + s[a:b] + '#endif\n' + s[b:]
+    a = s.index('static loff_t ksu_wrapper_remap_file_range')
+    b = s.index('static void ksu_release_file_wrapper', a)
+    s = s[:a] + '#if 0 /* unavailable 4.14 file operations */\n' + s[a:b] + '#endif\n' + s[b:]
+    for line in s.splitlines(keepends=True):
+        if any(name in line for name in ('p->ops.iopoll =', 'p->ops.mmap_supported_flags =', 'p->ops.remap_file_range =', 'p->ops.fadvise =')):
+            s = s.replace(line, '', 1)
+    p.write_text(s)
+p = Path('KernelSU/kernel/manager/pkg_observer.c')
+s = p.read_text().replace('fsnotify_add_inode_mark(m, inode, 0)', 'fsnotify_add_mark(m, inode, NULL, 0)')
+p.write_text(s)
 p = Path('KernelSU/kernel/core/init.c')
 s = p.read_text()
 anchor = 'MODULE_LICENSE("GPL");'
