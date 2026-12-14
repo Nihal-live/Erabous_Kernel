@@ -86,6 +86,10 @@ on:
         description: "On failure, push the build log to the build-logs branch (off = run artifact only)"
         type: boolean
         default: true
+      ksu_ref:
+        description: "SukiSU-Nova ref: builtin = latest of the builtin branch | a branch/tag | a commit hash (pinned, reproducible)"
+        type: string
+        default: builtin
   # Manual-only: no push trigger. Every run is a deliberate "build this now"
   # decision, so a successful one publishes a release unless release = none (see the
   # "Publish Erabous Kernel per-version release" step).
@@ -329,6 +333,8 @@ jobs:
             ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-
 
       - name: Set up SukiSU-Nova
+        env:
+          KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin' }}
         run: |
           set -euo pipefail
           # Fetches SukiSU-Nova at the pinned commit into KernelSU/, applies the
