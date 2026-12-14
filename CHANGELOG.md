@@ -3,6 +3,10 @@
 All notable changes to Erabous Kernel. A section is added automatically for every release
 (from the commits since the previous one); write your own `## [vX.Y.Z]` section first and it is used as written.
 
+## [14.12.26] - 2026-12-14
+
+- Release build
+
 ## [1.1.1] - 2026-12-11
 
 - Add files via upload (c3a2e5b)
