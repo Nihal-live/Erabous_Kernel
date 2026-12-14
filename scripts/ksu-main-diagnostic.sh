@@ -21,6 +21,27 @@ else
 fi
 [[ -f KernelSU/kernel/Kbuild && -f KernelSU/kernel/Kconfig ]] || { echo 'Unexpected SukiSU driver layout' >&2; exit 1; }
 [[ -d drivers/kernelsu ]] || { echo 'drivers/kernelsu symlink is broken' >&2; exit 1; }
+# Temporary compile shims only: the 4.14 syscall ABI does not match the new
+# driver's pt_regs ABI. These declarations must never be considered a port.
+python3 - <<'PYCODE'
+from pathlib import Path
+p = Path('KernelSU/kernel/hook/syscall_hook.h')
+s = p.read_text()
+anchor = '#elif defined(__riscv)\ntypedef long (*syscall_fn_t)(const struct pt_regs *);'
+if 'KSU_414_DIAGNOSTIC_SYSCALL_TYPE' not in s:
+    if anchor not in s:
+        raise SystemExit('syscall type anchor changed; refusing diagnostic shim')
+    s = s.replace(anchor, '#elif defined(__aarch64__)\n/* KSU_414_DIAGNOSTIC_SYSCALL_TYPE: compile probe, NOT ABI compatible. */\ntypedef long (*syscall_fn_t)(const struct pt_regs *);\n' + anchor, 1)
+    p.write_text(s)
+p = Path('KernelSU/kernel/core/init.c')
+s = p.read_text()
+anchor = 'MODULE_LICENSE("GPL");'
+if 'KSU_414_DIAGNOSTIC_IMPORT_NS' not in s:
+    if anchor not in s:
+        raise SystemExit('module metadata anchor changed; refusing diagnostic shim')
+    s = s.replace(anchor, '/* KSU_414_DIAGNOSTIC_IMPORT_NS: old kernel has no namespaces. */\n#ifndef MODULE_IMPORT_NS\n#define MODULE_IMPORT_NS(ns)\n#endif\n' + anchor, 1)
+    p.write_text(s)
+PYCODE
 # The driver requires kprobes and does not implement the old inline-hook API.
 # Disable SUSFS only for this disposable compile probe, never a release.
 sed -i -E '/^CONFIG_KSU_SUSFS(=|_)/d; /^# CONFIG_KPROBES is not set$/d; /^CONFIG_KPROBES=/d' "$config"
