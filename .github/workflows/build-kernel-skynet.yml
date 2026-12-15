@@ -40,6 +40,10 @@ on:
           - tree
           - link
           - none
+      manager_probe:
+        description: "Diagnostic only: verify repository manager APKs without building"
+        type: boolean
+        default: false
       manager_apk_url:
         description: "Direct APK URL (only for manager = link)"
         default: ""
@@ -136,7 +140,31 @@ env:
   PRERELEASE: ${{ github.event.inputs.release == 'prerelease' && 'true' || 'false' }}
 
 jobs:
+  manager-probe:
+    if: ${{ inputs.manager_probe == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install verification tools
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends aapt apksigner
+      - name: Verify manager APKs
+        run: |
+          set -uo pipefail
+          git clone --quiet --depth 1 --branch builtin https://github.com/Nihal-live/SukiSU-Nova.git "$RUNNER_TEMP/driver"
+          FAILED=false
+          for APK in manager/*.apk; do
+            if RESULT="$(python3 scripts/manager_apk.py verify-apk "$APK" "$RUNNER_TEMP/driver" --custom 2>&1)"; then
+              echo "$(basename "$APK"): $RESULT"
+            else
+              echo "::warning::$(basename "$APK"): $RESULT"
+              FAILED=true
+            fi
+          done
+          [ "$FAILED" = false ]
   build:
+    if: ${{ inputs.manager_probe != true }}
     name: Build Erabous Kernel + skynet patches (miatoll, arm64, SukiSU-Nova + SUSFS)
     runs-on: ubuntu-24.04
     # LTO + Polly on a 4 vCPU runner is slow; 6h is the GitHub maximum
@@ -448,8 +476,9 @@ jobs:
           for APK in "${APKS[@]}"; do
             EXTRA=()
             if [ "$MANAGER_CHOICE" != upstream ]; then EXTRA=(--custom); fi
-            IDENTITY="$(python3 scripts/manager_apk.py verify-apk "$APK" KernelSU "${EXTRA[@]}")" || {
-              echo "::warning::manager APK verification failed: $(basename "$APK")"
+            IDENTITY="$(python3 scripts/manager_apk.py verify-apk "$APK" KernelSU "${EXTRA[@]}" 2>"$RUNNER_TEMP/manager-verify-error.txt")" || {
+              ERROR="$(tr '\n' ' ' < "$RUNNER_TEMP/manager-verify-error.txt")"
+              echo "::warning::manager APK verification failed: $(basename "$APK"): $ERROR"
               echo 'MANAGER_WARNING=true' >> "$GITHUB_ENV"
               if [ "$MANAGER_CHOICE" = tree ]; then continue; else exit 1; fi
             }
