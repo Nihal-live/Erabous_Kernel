@@ -248,7 +248,12 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
                       /usr/share/swift /opt/hostedtoolcache/CodeQL \
-                      /usr/local/share/boost /usr/lib/jvm 2>/dev/null || true
+                      /usr/local/share/boost 2>/dev/null || true
+          # apksigner uses Java. Deleting an installed JDK makes apt think the
+          # package is present while its executables are missing.
+          if [ "$MANAGER_CHOICE" = none ]; then
+            sudo rm -rf /usr/lib/jvm 2>/dev/null || true
+          fi
           df -h /
 
       - name: Install build dependencies
@@ -269,6 +274,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends aapt apksigner
           command -v aapt
           command -v apksigner
+          java -version
+          apksigner version
 
       - name: Restore Neutron Clang
         id: neutron-cache
