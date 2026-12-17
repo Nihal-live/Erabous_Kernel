@@ -32,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       manager:
-        description: "Manager APK: upstream = attach the APK matching this kernel's SukiSU-Nova commit | tree = trust and attach the APK(s) in manager/ | link = trust and attach manager_apk_url | none = kernel zip only"
+        description: "Manager: upstream = official experimental arm64 CI APK (signature checked, version match not guaranteed) | tree/link = explicitly trust selected APK | none = kernel only"
         type: choice
         default: none
         options:
@@ -40,6 +40,10 @@ on:
           - tree
           - link
           - none
+      manager_probe:
+        description: "Diagnostic only: verify repository manager APKs without building"
+        type: boolean
+        default: false
       manager_apk_url:
         description: "Direct APK URL (only for manager = link)"
         default: ""
@@ -110,6 +114,8 @@ permissions:
 env:
   KSU_REPO: ${{ github.event.inputs.ksu_repo || 'https://git.zako.shirkneko.top:20004/shirkneko/SukiSU' }}
   KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin' }}
+  # Use the requested display label rather than the kernel workflow branch.
+  KSU_BUILD_REF: izuna
   NEUTRON_TAG: ${{ github.event.inputs.neutron_tag || '06092026' }}
   NEUTRON_DIR: /home/runner/neutron-clang
   CCACHE_MAXSIZE: 4G
@@ -122,31 +128,43 @@ env:
   KPM_MODE: ${{ github.event.inputs.kpm || 'off' }}
   KPM_PATCH_URL: ""
   KPM_PATCH: ${{ github.event.inputs.kpm == 'on' && '1' || '0' }}
-  # Manager APK (input "manager"):
-  #   upstream (default) -> attach the upstream APK that matches the SukiSU-Nova commit
-  #   tree / link        -> custom manager: the kernel trusts every key in manager/ (tree) or
-  #                         the linked APK (link), and that APK is attached
-  #   none               -> kernel zip only
-  NOVA_APK_NAME: SukiSU-Nova-Manager.apk
-  NOVA_APK_URL: ${{ github.event.inputs.manager == 'link' && github.event.inputs.manager_apk_url || '' }}
-  CUSTOM_MANAGER: ${{ (github.event.inputs.manager == 'tree' || github.event.inputs.manager == 'link') && 'true' || 'false' }}
-  CUSTOM_MANAGER_SOURCE: ${{ github.event.inputs.manager == 'link' && 'link' || 'kernel-tree' }}
-  RELEASE_MANAGER_APK: ${{ github.event.inputs.manager == 'none' && 'false' || 'true' }}
-  NOVA_APK_UPSTREAM: SukiSU-Nova/SukiSU-Nova
+  # Upstream selects the official experimental manager CI release; the APK is
+  # checked against the selected driver's trusted keys before compilation.
+  MANAGER_CHOICE: ${{ github.event.inputs.manager || 'none' }}
+  MANAGER_APK_URL: ${{ github.event.inputs.manager_apk_url || '' }}
+  MANAGER_APK_DIR: manager
   # Release (input "release"): none = no GitHub Release / CHANGELOG / README update, artifact only;
   # test = own tag <version>-test, never Latest; prerelease = marked pre-release, README/CHANGELOG untouched
   SKIP_RELEASE: ${{ github.event.inputs.release == 'none' && 'true' || 'false' }}
   RELEASE_LABEL: ${{ github.event.inputs.release == 'test' && 'test' || '' }}
   PRERELEASE: ${{ github.event.inputs.release == 'prerelease' && 'true' || 'false' }}
-  # Custom manager sources:
-  #   tree -> every *.apk committed in manager/ in the kernel tree
-  #   link -> manager_apk_url
-  # The "Pin manager signature" step reads that APK's signing cert and builds the
-  # kernel to trust it. Checkbox off = driver defaults, upstream APK attached.
-  MANAGER_APK_DIR: manager
 
 jobs:
+  manager-probe:
+    if: ${{ inputs.manager_probe == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install verification tools
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends aapt apksigner
+      - name: Verify manager APKs
+        run: |
+          set -uo pipefail
+          git clone --quiet --depth 1 --branch builtin https://github.com/Nihal-live/SukiSU-Nova.git "$RUNNER_TEMP/driver"
+          FAILED=false
+          for APK in manager/*.apk; do
+            if RESULT="$(python3 scripts/manager_apk.py verify-apk "$APK" "$RUNNER_TEMP/driver" --custom 2>&1)"; then
+              echo "$(basename "$APK"): $RESULT"
+            else
+              echo "::warning::$(basename "$APK"): $RESULT"
+              FAILED=true
+            fi
+          done
+          [ "$FAILED" = false ]
   build:
+    if: ${{ inputs.manager_probe != true }}
     name: Build Erabous Kernel + skynet patches (miatoll, arm64, SukiSU-Nova + SUSFS)
     runs-on: ubuntu-24.04
     # LTO + Polly on a 4 vCPU runner is slow; 6h is the GitHub maximum
@@ -230,7 +248,12 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
                       /usr/share/swift /opt/hostedtoolcache/CodeQL \
-                      /usr/local/share/boost /usr/lib/jvm 2>/dev/null || true
+                      /usr/local/share/boost 2>/dev/null || true
+          # apksigner uses Java. Deleting an installed JDK makes apt think the
+          # package is present while its executables are missing.
+          if [ "$MANAGER_CHOICE" = none ]; then
+            sudo rm -rf /usr/lib/jvm 2>/dev/null || true
+          fi
           df -h /
 
       - name: Install build dependencies
@@ -242,6 +265,17 @@ jobs:
           echo "--- fallback toolchain (only used if Neutron is unreachable) ---"
           clang --version | head -1
           ld.lld --version | head -1
+
+      - name: Install manager APK verification tools
+        id: manager_tools
+        if: env.MANAGER_CHOICE != 'none'
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y --no-install-recommends aapt apksigner
+          command -v aapt
+          command -v apksigner
+          java -version
+          apksigner version
 
       - name: Restore Neutron Clang
         id: neutron-cache
@@ -350,6 +384,9 @@ jobs:
             exit 1
           fi
           echo "KSU_COMMIT=$(git -C KernelSU log -1 --format=%h)" >> "$GITHUB_ENV"
+          # build.sh invokes setup again. Freeze the resolved ref so a moving
+          # branch cannot replace the signer-pinned source before compilation.
+          echo "KSU_REF=$(git -C KernelSU rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "::notice::SukiSU resolved commit: $(git -C KernelSU rev-parse HEAD)"
           test -e drivers/kernelsu/Makefile || {
             echo "::error::drivers/kernelsu is not a usable symlink to ../KernelSU/kernel"
@@ -408,130 +445,87 @@ jobs:
           path: c1_nova_features.txt
           if-no-files-found: ignore
 
-      - name: Pin manager signature to a custom APK
+      - name: Fetch, verify and pin manager APK
+        id: manager_prepare
+        if: env.MANAGER_CHOICE != 'none'
+        continue-on-error: true
         run: |
           set -euo pipefail
-          if [ "${CUSTOM_MANAGER:-false}" != "true" ]; then
-            echo "manager is not tree/link; kernel keeps the driver's default signature."
-            exit 0
-          fi
           APKS=()
-          case "${CUSTOM_MANAGER_SOURCE:-kernel-tree}" in
+          case "$MANAGER_CHOICE" in
+            upstream)
+              # This rolling CI manager is experimental and is not claimed to
+              # correspond to the driver commit. Its key must already be trusted.
+              curl -fsSL --retry 3 --max-time 120 --proto '=https' --proto-redir '=https' \
+                https://codeberg.org/api/v1/repos/zako_nya/SukiSU/releases/tags/manager-ci \
+                -o "$RUNNER_TEMP/manager-release.json"
+              URL="$(python3 scripts/manager_apk.py pick-release "$RUNNER_TEMP/manager-release.json")"
+              curl -fL --retry 3 --max-time 240 --proto '=https' --proto-redir '=https' \
+                -o "$RUNNER_TEMP/SukiSU-Nova-Manager.apk" "$URL"
+              APKS=("$RUNNER_TEMP/SukiSU-Nova-Manager.apk")
+              echo '::warning::Official manager CI is experimental; runtime compatibility with this driver is not guaranteed.'
+              ;;
             link)
-              [ -n "${NOVA_APK_URL:-}" ] || { echo "::error::manager = link but manager_apk_url is empty"; exit 1; }
-              APK="$RUNNER_TEMP/custom-manager.apk"
-              curl -fL --retry 3 --retry-delay 3 -o "$APK" "$NOVA_APK_URL"
-              echo "Custom manager APK: link"
-              APKS=("$APK")
+              [[ "$MANAGER_APK_URL" == https://* ]] || { echo '::warning::manager=link needs a direct HTTPS APK URL'; exit 1; }
+              curl -fL --retry 3 --max-time 240 --proto '=https' --proto-redir '=https' \
+                -o "$RUNNER_TEMP/SukiSU-Nova-Manager.apk" "$MANAGER_APK_URL"
+              APKS=("$RUNNER_TEMP/SukiSU-Nova-Manager.apk")
               ;;
-            kernel-tree)
-              compgen -G "${MANAGER_APK_DIR}/*.apk" >/dev/null \
-                || { echo "::error::manager = tree but there is no *.apk in ${MANAGER_APK_DIR}/ (commit one there)"; exit 1; }
-              mapfile -t APKS < <(ls -1 ${MANAGER_APK_DIR}/*.apk | sort)
-              echo "Custom manager APKs from the kernel tree (${#APKS[@]}):"
-              printf '  %s\n' "${APKS[@]}"
+            tree)
+              shopt -s nullglob
+              APKS=("$MANAGER_APK_DIR"/*.apk)
+              [ "${#APKS[@]}" -gt 0 ] || { echo '::warning::manager=tree but no manager/*.apk exists'; exit 1; }
               ;;
-            *)
-              echo "::error::unknown custom_manager_source '${CUSTOM_MANAGER_SOURCE}'"; exit 1 ;;
+            *) echo "::warning::unknown manager mode: $MANAGER_CHOICE"; exit 1 ;;
           esac
-          APK="${APKS[$((${#APKS[@]} - 1))]}"   # last one: the APK attached to the release
-
-          # Signing cert = first certificate of the first signer (what the kernel hashes).
-          cat > "$RUNNER_TEMP/apk_cert.py" << 'PY'
-          import sys, struct, hashlib, subprocess, zipfile
-          
-          def v2v3_cert(path):
-              d = open(path, "rb").read()
-              i = d.rfind(b"PK\x05\x06")
-              cd = struct.unpack("<I", d[i + 16:i + 20])[0]
-              if d[cd - 16:cd] != b"APK Sig Block 42":
-                  return None
-              sz = struct.unpack("<Q", d[cd - 24:cd - 16])[0]
-              blk, p, found = d[cd - sz:cd - 24], 0, {}
-              while p < len(blk):
-                  ln = struct.unpack("<Q", blk[p:p + 8])[0]
-                  bid = struct.unpack("<I", blk[p + 8:p + 12])[0]
-                  found[bid] = blk[p + 12:p + 8 + ln]
-                  p += 8 + ln
-              val = found.get(0xf05368c0) or found.get(0x7109871a)
-              if not val:
-                  return None
-              u32 = lambda b, o: struct.unpack("<I", b[o:o + 4])[0]
-              signers = val[4:4 + u32(val, 0)]
-              signer = signers[4:4 + u32(signers, 0)]
-              signed = signer[4:4 + u32(signer, 0)]
-              q = 4 + u32(signed, 0)              # skip digests
-              certs = signed[q + 4:q + 4 + u32(signed, q)]
-              return certs[4:4 + u32(certs, 0)]   # first certificate
-          
-          def v1_cert(path):
-              z = zipfile.ZipFile(path)
-              for n in z.namelist():
-                  if n.startswith("META-INF/") and n.upper().endswith((".RSA", ".DSA", ".EC")):
-                      pem = subprocess.run(["openssl", "pkcs7", "-inform", "DER", "-print_certs"],
-                                           input=z.read(n), capture_output=True, check=True).stdout
-                      return subprocess.run(["openssl", "x509", "-outform", "DER"],
-                                            input=pem, capture_output=True, check=True).stdout
-              return None
-          
-          cert = v2v3_cert(sys.argv[1]) or v1_cert(sys.argv[1])
-          if not cert:
-              sys.exit("could not read a signing certificate from the APK")
-          print("0x%x" % len(cert), hashlib.sha256(cert).hexdigest())
-          PY
-          SIZES=(); HASHES=(); PAIRS=()
-          for A in "${APKS[@]}"; do
-            read -r S H < <(python3 "$RUNNER_TEMP/apk_cert.py" "$A") \
-              || { echo "::error::Could not extract the signing certificate from $A"; exit 1; }
-            echo "Manager signature: $(basename "$A") size=$S sha256=$H"
-            case " ${HASHES[*]-} " in
-              *" $H "*) echo "  (same key as an earlier APK, already pinned)"; continue ;;
-            esac
-            SIZES+=("$S"); HASHES+=("$H"); PAIRS+=("$S:$H")
+          PAIRS=()
+          CUSTOM_IDENTITIES=()
+          for APK in "${APKS[@]}"; do
+            EXTRA=()
+            if [ "$MANAGER_CHOICE" != upstream ]; then EXTRA=(--custom); fi
+            IDENTITY="$(python3 scripts/manager_apk.py verify-apk "$APK" KernelSU "${EXTRA[@]}" 2>"$RUNNER_TEMP/manager-verify-error.txt")" || {
+              ERROR="$(tr '\n' ' ' < "$RUNNER_TEMP/manager-verify-error.txt")"
+              echo "::warning::manager APK verification failed: $(basename "$APK"): $ERROR"
+              echo 'MANAGER_WARNING=true' >> "$GITHUB_ENV"
+              if [ "$MANAGER_CHOICE" = tree ]; then continue; else exit 1; fi
+            }
+            echo "Verified manager $(basename "$APK"), identity $IDENTITY"
+            if [ "$MANAGER_CHOICE" = upstream ]; then
+              PAIRS+=("$IDENTITY")
+            else
+              CUSTOM_IDENTITIES+=("$IDENTITY")
+            fi
+            if [ "$MANAGER_CHOICE" = tree ]; then
+              # Use the last verified APK in lexical order, never a rejected one.
+              cp "$APK" "$RUNNER_TEMP/SukiSU-Nova-Manager.apk"
+            fi
           done
-          SIZE="${SIZES[$((${#SIZES[@]} - 1))]}"
-          HASH="${HASHES[$((${#HASHES[@]} - 1))]}"
-
-          # 1) KernelSU's Makefile/Kbuild only sets defaults under
-          #    "ifndef KSU_EXPECTED_SIZE/HASH", so exporting them wins.
+          [ "$(( ${#PAIRS[@]} + ${#CUSTOM_IDENTITIES[@]} ))" -gt 0 ] || { echo '::warning::No manager APK passed verification'; exit 1; }
+          if [ "$MANAGER_CHOICE" = upstream ]; then
+            python3 scripts/manager_apk.py verify-upstream KernelSU "${PAIRS[0]}" || {
+              echo '::warning::official manager key does not match the selected driver'; exit 1;
+            }
+          else
+            # Only APKs explicitly selected and successfully verified are trusted.
+            if [ "${#CUSTOM_IDENTITIES[@]}" -gt 0 ]; then
+              python3 scripts/ksu-custom-manager-compat.py KernelSU "${CUSTOM_IDENTITIES[@]}"
+              echo "KSU_CUSTOM_IDENTITIES=${CUSTOM_IDENTITIES[*]}" >> "$GITHUB_ENV"
+              echo 'EXTRA_MANAGER_SIG=true' >> "$GITHUB_ENV"
+            fi
+          fi
+          APK_PATH="$RUNNER_TEMP/SukiSU-Nova-Manager.apk"
+          SHA="$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
           {
-            echo "KSU_EXPECTED_SIZE=$SIZE"
-            echo "KSU_EXPECTED_HASH=$HASH"
-            echo "KSU_PINNED_HASHES=${HASHES[*]}"
-            echo "CUSTOM_MANAGER_SIG=true"
-            echo "CUSTOM_APK_PATH=$(realpath "$APK")"
-            echo "CUSTOM_APK_NAME=SukiSU-Nova-Manager-custom.apk"
+            echo "MANAGER_SELECTED=true"
+            echo "CUSTOM_APK_PATH=$APK_PATH"
+            echo "CUSTOM_APK_NAME=SukiSU-Nova-Manager.apk"
+            echo "NOVA_APK_SHA256=$SHA"
           } >> "$GITHUB_ENV"
-
-          # 2) This SukiSU-Nova keeps its trusted keys in a hardcoded table
-          #    (apk_sign_keys[] in apk_sign.c), not in Makefile variables, so add
-          #    the custom APK's key to that table.
-          F=KernelSU/kernel/manager/apk_sign.c
-          [ -f "$F" ] || { echo "::error::$F not found"; exit 1; }
-          python3 - "$F" "${PAIRS[@]}" <<'PY'
-          import sys
-          p = sys.argv[1]
-          pairs = [a.split(":") for a in sys.argv[2:]]
-          s = open(p).read()
-          m = "apk_sign_keys[] = {"
-          assert m in s, "apk_sign_keys table not found"
-          add = ""
-          for size, h in pairs:
-              if h not in s:
-                  add += '\n    { %s, "%s" }, // custom manager' % (size, h)
-          s = s.replace(m, m + add, 1)
-          open(p, "w").write(s)
-          PY
-          grep -n -A$((${#PAIRS[@]} + 2)) "apk_sign_keys\[\] =" "$F"
-          for H in "${HASHES[@]}"; do
-            grep -q "$H" "$F" || { echo "::error::custom key $H was not added to $F"; exit 1; }
-          done
           {
-            echo "### Custom manager pinned"
-            for i in "${!HASHES[@]}"; do
-              echo "- key $((i + 1)): size \`${SIZES[$i]}\`, sha256 \`${HASHES[$i]}\`"
-            done
-            echo "- APKs: $(printf '`%s` ' "${APKS[@]##*/}")"
+            echo '### Verified manager APK'
+            echo "- Source: $MANAGER_CHOICE"
+            echo "- SHA-256: \`$SHA\`"
+            echo '- Signature and package were checked before the kernel build.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build kernel
@@ -557,17 +551,30 @@ jobs:
             exit 1
           fi
 
-      # Confirm the custom key is in the driver's trusted-key table that was compiled.
-      - name: Verify manager signature pin
-        if: env.CUSTOM_MANAGER_SIG == 'true'
+      - name: Check manager after build
+        id: manager_postcheck
+        if: success() && env.MANAGER_SELECTED == 'true'
         run: |
-          set -euo pipefail
-          F=KernelSU/kernel/manager/apk_sign.c
-          grep -n -A12 "apk_sign_keys\[\] =" "$F"
-          for H in ${KSU_PINNED_HASHES}; do
-            grep -qi "$H" "$F" || { echo "::error::Custom manager key $H missing from $F"; exit 1; }
-          done
-          echo "All custom manager keys confirmed in apk_sign.c"
+          set -u
+          failed=false
+          if [ "${EXTRA_MANAGER_SIG:-false}" = true ]; then
+            grep -q 'ERABOUS_CUSTOM_TRACKER' KernelSU/kernel/manager/throne_tracker.c || failed=true
+            grep -q 'ERABOUS_MULTI_MANAGER' KernelSU/kernel/extension/dynamic_manager.c || failed=true
+            grep -q 'ksu_dynamic_manager_verify_apk(candidate_path' KernelSU/kernel/manager/throne_tracker.c || failed=true
+            grep -q 'ERABOUS_CUSTOM_PACKAGE' KernelSU/kernel/manager/apk_sign.c || failed=true
+            for IDENTITY in $KSU_CUSTOM_IDENTITIES; do
+              PACKAGE="${IDENTITY%%:*}"
+              HASH="${IDENTITY##*:}"
+              grep -qF "\"$PACKAGE\"" KernelSU/kernel/manager/apk_sign.c || failed=true
+              grep -qF "$HASH" KernelSU/kernel/manager/apk_sign.c || failed=true
+            done
+          fi
+          echo "$NOVA_APK_SHA256  $CUSTOM_APK_PATH" | sha256sum -c - || failed=true
+          if [ "$failed" = true ]; then
+            echo '::warning::Manager verification failed after build; the APK will not be attached.'
+            echo 'MANAGER_SELECTED=false' >> "$GITHUB_ENV"
+            echo 'MANAGER_WARNING=true' >> "$GITHUB_ENV"
+          fi
 
       # Diagnostics: ask patch_linux what it sees in the built Image (version,
       # kallsyms, banner). Read-only, never fails the run. Output: step summary
@@ -880,6 +887,15 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Upload verified manager APK
+        if: success() && env.MANAGER_SELECTED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SukiSU-Nova-Manager-arm64
+          path: ${{ env.CUSTOM_APK_PATH }}
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Prepare failure report
         if: failure()
         run: |
@@ -1021,69 +1037,6 @@ jobs:
           print(f"CHANGELOG.md: added section for {ver} ({len(lines)} entries, since {prev or 'recent history'})")
           PY
 
-      # Find the upstream SukiSU-Nova manager APK that belongs to the commit this
-      # kernel was built from (KernelSU/ is the pinned checkout):
-      #   1. earliest upstream release that contains the pinned commit;
-      #   2. else earliest release published after that commit's date;
-      #   3. else the newest release (with a warning).
-      # Skipped when manager is tree/link (the APK from manager/ or the link is used instead,
-      # so no upstream lookup happens) or when manager = none. Non-fatal.
-      - name: Resolve matching manager APK
-        if: success() && env.SKIP_RELEASE != 'true' && env.CUSTOM_MANAGER != 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          [ -z "${NOVA_APK_URL:-}" ] && [ -z "${CUSTOM_APK_PATH:-}" ] && [ "${RELEASE_MANAGER_APK:-true}" = "true" ] || { echo "manager APK auto-pick not needed"; exit 0; }
-          python3 - << 'PY'
-          import json, os, subprocess
-          up = os.environ["NOVA_APK_UPSTREAM"]
-
-          def gh(*args):
-              r = subprocess.run(["gh", *args], capture_output=True, text=True)
-              return r.stdout.strip() if r.returncode == 0 else ""
-
-          pinned = subprocess.check_output(["git", "-C", "KernelSU", "rev-parse", "HEAD"], text=True).strip()
-          pin_date = gh("api", f"repos/{up}/commits/{pinned}", "--jq", ".commit.committer.date")
-          cands = []
-          for r in json.loads(gh("api", f"repos/{up}/releases?per_page=50") or "[]"):
-              if r.get("draft"):
-                  continue
-              apks = [a for a in r.get("assets", [])
-                      if a["name"].endswith(".apk") and "debug" not in a["name"].lower()]
-              if apks:
-                  cands.append((r["published_at"], r["tag_name"], apks[0]["browser_download_url"],
-                                r.get("body") or "", r.get("html_url") or ""))
-          cands.sort()  # oldest first
-
-          choice, how = None, ""
-          for pub, tag, url, body, page in cands:
-              st = gh("api", f"repos/{up}/compare/{pinned}...{tag}", "--jq", ".status")
-              if st in ("ahead", "identical"):
-                  choice, how = (tag, url, body, page), "first upstream release that contains the pinned commit"
-                  break
-          if not choice and pin_date:
-              for pub, tag, url, body, page in cands:
-                  if pub >= pin_date:
-                      choice, how = (tag, url, body, page), "first upstream release published after the pinned commit"
-                      break
-          if not choice and cands:
-              choice, how = tuple(cands[-1][1:]), "newest upstream release (none matched the pinned commit)"
-              print("::warning::No upstream release contains the pinned SukiSU-Nova commit; using the newest APK. Check that the manager works with the kernel.")
-          if not choice:
-              print("::warning::No manager APK found upstream; use manager = link with a direct URL. Releasing the kernel zip only.")
-              raise SystemExit(0)
-
-          tag, url, body, page = choice
-          # Upstream's release notes for that manager version, for our release page.
-          with open(os.path.join(os.environ["RUNNER_TEMP"], "MANAGER_CHANGELOG.md"), "w", encoding="utf-8") as f:
-              f.write(f"{tag}\n{page}\n{body}")
-          note = f"APK from upstream release `{tag}` ({how}); kernel built from SukiSU-Nova `{pinned[:7]}`."
-          print(f"Manager APK: {tag} -> {url}\n{note}")
-          with open(os.environ["GITHUB_ENV"], "a") as f:
-              f.write(f"MGR_URL={url}\nMGR_TAG={tag}\nMGR_NOTE={note}\n")
-          PY
-
       # Publish the Erabous Kernel Nova zip (and the manager APK, if configured) on a per-version GitHub Release page.
       # Manual-only trigger (see `on:` above) means every run here was a deliberate
       # "build this" decision, so every successful run publishes - no branch gate.
@@ -1110,26 +1063,17 @@ jobs:
           cp "$SRC" "$OUT"
           APK_PATH=""
           ASSETS=("$OUT")
-          # Manual override wins; otherwise use the APK matched in the previous step.
-          if [ -z "${NOVA_APK_URL:-}" ] && [ -z "${CUSTOM_APK_PATH:-}" ] && [ -n "${MGR_URL:-}" ]; then
-            NOVA_APK_URL="$MGR_URL"
-            NOVA_APK_NAME="SukiSU-Nova-Manager-${MGR_TAG}.apk"
+          # Upload precisely the manager file verified before compilation.
+          if [ "${MANAGER_SELECTED:-false}" = true ] && ! echo "$NOVA_APK_SHA256  $CUSTOM_APK_PATH" | sha256sum -c -; then
+            echo '::warning::Manager APK changed; releasing the kernel without it.'
+            echo 'MANAGER_WARNING=true' >> "$GITHUB_ENV"
+            MANAGER_SELECTED=false
           fi
-          export NOVA_APK_NAME
-          if [ -z "${NOVA_APK_URL:-}" ] && [ -n "${CUSTOM_APK_PATH:-}" ]; then
-            # APK committed in the kernel tree: attach exactly the APK the kernel trusts
-            NOVA_APK_NAME="${CUSTOM_APK_NAME}"
-            APK_PATH="$RUNNER_TEMP/${NOVA_APK_NAME}"
-            cp "$CUSTOM_APK_PATH" "$APK_PATH"
-            export NOVA_APK_SHA256="$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
-            export MGR_NOTE="Manager APK taken from the kernel tree (${MANAGER_APK_DIR}/); the kernel is built to trust its signing key (size ${KSU_EXPECTED_SIZE})."
-            ASSETS+=("$APK_PATH")
-          elif [ -n "${NOVA_APK_URL:-}" ]; then
-            APK_PATH="$RUNNER_TEMP/${NOVA_APK_NAME}"
-            curl -fL --retry 3 --retry-delay 3 -o "$APK_PATH" "${NOVA_APK_URL}"
-            if [ -n "${NOVA_APK_SHA256:-}" ]; then
-              echo "${NOVA_APK_SHA256}  ${APK_PATH}" | sha256sum -c -
-            fi
+          if [ "${MANAGER_SELECTED:-false}" = true ]; then
+            APK_PATH="$CUSTOM_APK_PATH"
+            NOVA_APK_NAME="$CUSTOM_APK_NAME"
+            export NOVA_APK_NAME NOVA_APK_SHA256
+            export MGR_NOTE="Manager APK was signature-verified before the kernel build; source: ${MANAGER_CHOICE}."
             ASSETS+=("$APK_PATH")
           fi
           ls -lh "$SRC" "${ASSETS[@]}"
@@ -1285,4 +1229,13 @@ jobs:
             echo "### Release skipped"
             echo "release = none: no GitHub Release, CHANGELOG or README update was made."
             echo "The kernel zip is in this run's artifacts."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Manager warning summary
+        if: always() && env.MANAGER_CHOICE != 'none' && (steps.manager_tools.outcome == 'failure' || steps.manager_prepare.outcome == 'failure' || env.MANAGER_WARNING == 'true')
+        run: |
+          echo '::warning::Manager preparation or verification failed. The kernel build was not failed for this reason; no unverified manager should be used.'
+          {
+            echo '### Manager warning'
+            echo 'One or more manager checks failed. Check the manager steps above; rejected APKs are not attached. Kernel build errors, if any, are separate.'
           } >> "$GITHUB_STEP_SUMMARY"
