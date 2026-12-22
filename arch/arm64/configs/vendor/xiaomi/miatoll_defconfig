@@ -155,9 +155,10 @@ CONFIG_CPU_FREQ_GOV_POWERSAVE=y
 CONFIG_CPU_FREQ_GOV_USERSPACE=y
 CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
 CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
-# Extra governors built in for runtime testing via
+# Extra governors built in for runtime switching via
 # /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor.
-# schedutil stays the boot default (see CPU_FREQ_DEFAULT_GOV_SCHEDUTIL below).
+# interactive is selected as the boot default below (see
+# CPU_FREQ_DEFAULT_GOV_INTERACTIVE); schedutil stays built in for runtime use.
 CONFIG_CPU_FREQ_GOV_INTERACTIVE=y
 CONFIG_CPU_FREQ_GOV_ONDEMAND=y
 CONFIG_CPU_FREQ_GOV_CONSERVATIVE=y
@@ -889,7 +890,9 @@ CONFIG_NOMOUNT=y
 CONFIG_KEYS=y
 CONFIG_UCLAMP_TASK=y
 CONFIG_UCLAMP_TASK_GROUP=y
-CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
+# Boot default: interactive (latency-oriented). schedutil/ondemand/conservative
+# remain built in and selectable at runtime.
+CONFIG_CPU_FREQ_DEFAULT_GOV_INTERACTIVE=y
 CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
 CONFIG_SYSVIPC=y
 CONFIG_POSIX_MQUEUE=y
