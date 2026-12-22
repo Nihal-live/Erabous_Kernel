@@ -155,6 +155,12 @@ CONFIG_CPU_FREQ_GOV_POWERSAVE=y
 CONFIG_CPU_FREQ_GOV_USERSPACE=y
 CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
 CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
+# Extra governors built in for runtime testing via
+# /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor.
+# schedutil stays the boot default (see CPU_FREQ_DEFAULT_GOV_SCHEDUTIL below).
+CONFIG_CPU_FREQ_GOV_INTERACTIVE=y
+CONFIG_CPU_FREQ_GOV_ONDEMAND=y
+CONFIG_CPU_FREQ_GOV_CONSERVATIVE=y
 
 # ---------------------------------------------------------------------------
 # own commit: restore two stock QTI power knobs (msm_performance, cpu-boost).
