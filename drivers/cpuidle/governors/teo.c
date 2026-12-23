@@ -104,6 +104,7 @@
 #include <linux/cpuidle.h>
 #include <linux/jiffies.h>
 #include <linux/kernel.h>
+#include <linux/pm_qos.h>
 #include <linux/sched/clock.h>
 #include <linux/tick.h>
 
@@ -328,6 +329,15 @@ static int teo_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
 	bool alt_intercepts, alt_recent;
 	s64 duration_us;
 	int i;
+
+	/*
+	 * A zero resume latency means "no restriction" in this tree (see
+	 * menu_select()), while teo treats it as a hard cap on exit latency,
+	 * which would pin the CPU to the shallowest state. Treat it as
+	 * unconstrained instead.
+	 */
+	if (latency_req <= 0)
+		latency_req = PM_QOS_LATENCY_ANY;
 
 	if (dev->last_state_idx >= 0) {
 		teo_update(drv, dev);
