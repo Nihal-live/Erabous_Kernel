@@ -77,9 +77,9 @@
  *   MEDIUM (0x5fff) -> 0x6C (84%, +12.5% firmer Back Gesture & UI CLICK/TICK)
  *   STRONG (0x7fff) -> 0x74 (91%, -9.4% softer ceiling eliminating harshness)
  */
-#define AW8624_GAIN_LIGHT 0x58
-#define AW8624_GAIN_MEDIUM 0x7F
-#define AW8624_GAIN_STRONG 0x7F
+#define AW8624_GAIN_LIGHT 0x44
+#define AW8624_GAIN_MEDIUM 0x6C
+#define AW8624_GAIN_STRONG 0x74
 #define AW8624_VMAX_REF_MV 3600
 
 #define OSC_CALIBRATION_T_LENGTH 5100000
