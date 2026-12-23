@@ -15,11 +15,79 @@
 #include <linux/freezer.h>
 #include <linux/sched/signal.h>
 
+#include <linux/device.h>
+#include <linux/mm.h>
+#include <linux/power_supply.h>
+#include <linux/msm_drm_notify.h>
+
 #include "f2fs.h"
 #include "node.h"
 #include "segment.h"
 #include "gc.h"
 #include <trace/events/f2fs.h>
+
+/*
+ * Rapid GC: aggressively reclaim invalid blocks only while the screen is off
+ * and the device is charging, so cleaning no longer competes with foreground
+ * I/O and app launches.  The garbage threshold keeps light users from
+ * triggering needless GC/wear while idle.
+ */
+#define RAPID_GC_LIMIT_INVALID_BLOCK	3
+
+static bool screen_on = true;
+static LIST_HEAD(gc_sbi_list);
+static DEFINE_MUTEX(gc_sbi_mutex);
+static bool rapid_gc_ws_held;
+static struct wakeup_source gc_wakelock;
+
+static void rapid_gc_set_wakelock_locked(void)
+{
+	struct f2fs_sb_info *sbi;
+	bool active = false;
+
+	list_for_each_entry(sbi, &gc_sbi_list, gc_list) {
+		if (sbi->rapid_gc) {
+			active = true;
+			break;
+		}
+	}
+
+	if (active && !rapid_gc_ws_held) {
+		rapid_gc_ws_held = true;
+		pr_info("F2FS-fs: rapid GC active, holding wakelock\n");
+		__pm_stay_awake(&gc_wakelock);
+	} else if (!active && rapid_gc_ws_held) {
+		rapid_gc_ws_held = false;
+		pr_info("F2FS-fs: rapid GC inactive, releasing wakelock\n");
+		__pm_relax(&gc_wakelock);
+	}
+}
+
+static void f2fs_update_rapid_gc(struct f2fs_sb_info *sbi, unsigned int rapid)
+{
+	if (sbi->rapid_gc == rapid)
+		return;
+
+	mutex_lock(&gc_sbi_mutex);
+	if (sbi->rapid_gc != rapid) {
+		sbi->rapid_gc = rapid;
+		rapid_gc_set_wakelock_locked();
+	}
+	mutex_unlock(&gc_sbi_mutex);
+}
+
+static bool f2fs_rapid_gc_needed(struct f2fs_sb_info *sbi)
+{
+	block_t reclaimable = sbi->user_block_count -
+					written_block_count(sbi);
+	block_t invalid_blocks = reclaimable - free_user_blocks(sbi);
+
+	if (!reclaimable || invalid_blocks <= 0)
+		return false;
+
+	return invalid_blocks >
+		((long)(reclaimable * RAPID_GC_LIMIT_INVALID_BLOCK) / 100);
+}
 
 static int gc_thread_func(void *data)
 {
@@ -27,17 +95,47 @@ static int gc_thread_func(void *data)
 	struct f2fs_gc_kthread *gc_th = sbi->gc_thread;
 	wait_queue_head_t *wq = &sbi->gc_thread->gc_wait_queue_head;
 	unsigned int wait_ms;
+	unsigned long next_charge_check = jiffies;
+	bool charger_online = false;
 
 	wait_ms = gc_th->min_sleep_time;
 
 	set_freezable();
 	do {
 		bool sync_mode;
+		unsigned int rapid = 0;
 
 		wait_event_interruptible_timeout(*wq,
 				kthread_should_stop() || freezing(current) ||
 				gc_th->gc_wake,
 				msecs_to_jiffies(wait_ms));
+
+		if (kthread_should_stop())
+			break;
+
+		/*
+		 * Only sample charger state once per second so the tight
+		 * rapid GC loop doesn't hammer the power supply class.
+		 */
+		if (!screen_on) {
+			if (time_after_eq(jiffies, next_charge_check)) {
+				charger_online =
+					power_supply_is_system_supplied() > 0;
+				next_charge_check = jiffies + HZ;
+			}
+			if (charger_online && f2fs_rapid_gc_needed(sbi))
+				rapid = 1;
+		}
+
+		if (sbi->rapid_gc != rapid) {
+			f2fs_update_rapid_gc(sbi, rapid);
+			if (rapid) {
+				f2fs_info(sbi, "Rapid GC started");
+				wait_ms = 1;
+			} else {
+				wait_ms = gc_th->min_sleep_time;
+			}
+		}
 
 		/* give it a try one time */
 		if (gc_th->gc_wake)
@@ -79,8 +177,9 @@ static int gc_thread_func(void *data)
 		 * invalidated soon after by user update or deletion.
 		 * So, I'd like to wait some time to collect dirty segments.
 		 */
-		if (sbi->gc_mode == GC_URGENT) {
-			wait_ms = gc_th->urgent_sleep_time;
+		if (sbi->gc_mode == GC_URGENT || sbi->rapid_gc) {
+			wait_ms = sbi->rapid_gc ? 1 :
+					gc_th->urgent_sleep_time;
 			down_write(&sbi->gc_lock);
 			goto do_gc;
 		}
@@ -104,11 +203,18 @@ static int gc_thread_func(void *data)
 do_gc:
 		stat_inc_bggc_count(sbi->stat_info);
 
-		sync_mode = F2FS_OPTION(sbi).bggc_mode == BGGC_MODE_SYNC;
+		sync_mode = sbi->rapid_gc ||
+			F2FS_OPTION(sbi).bggc_mode == BGGC_MODE_SYNC;
 
 		/* if return value is not zero, no victim was selected */
-		if (f2fs_gc(sbi, sync_mode, true, NULL_SEGNO))
+		if (f2fs_gc(sbi, sync_mode, true, NULL_SEGNO)) {
 			wait_ms = gc_th->no_gc_sleep_time;
+			if (sbi->rapid_gc) {
+				f2fs_info(sbi, "Rapid GC finished, dropping caches");
+				f2fs_update_rapid_gc(sbi, 0);
+				mm_drop_caches(3);
+			}
+		}
 
 		trace_f2fs_background_gc(sbi->sb, wait_ms,
 				prefree_segments(sbi), free_segments(sbi));
@@ -127,6 +233,9 @@ int f2fs_start_gc_thread(struct f2fs_sb_info *sbi)
 	struct f2fs_gc_kthread *gc_th;
 	dev_t dev = sbi->sb->s_bdev->bd_dev;
 	int err = 0;
+
+	if (sbi->gc_thread)
+		return 0;
 
 	gc_th = f2fs_kmalloc(sbi, sizeof(struct f2fs_gc_kthread), GFP_KERNEL);
 	if (!gc_th) {
@@ -157,16 +266,94 @@ out:
 void f2fs_stop_gc_thread(struct f2fs_sb_info *sbi)
 {
 	struct f2fs_gc_kthread *gc_th = sbi->gc_thread;
+
+	f2fs_update_rapid_gc(sbi, 0);
 	if (!gc_th)
 		return;
 	kthread_stop(gc_th->f2fs_gc_task);
 	kvfree(gc_th);
+	sbi->gc_mode = GC_NORMAL;
 	sbi->gc_thread = NULL;
+	/* clear again in case the thread toggled rapid GC while exiting */
+	f2fs_update_rapid_gc(sbi, 0);
+}
+
+void f2fs_gc_sbi_list_add(struct f2fs_sb_info *sbi)
+{
+	mutex_lock(&gc_sbi_mutex);
+	if (!sbi->gc_listed) {
+		sbi->gc_listed = true;
+		list_add_tail(&sbi->gc_list, &gc_sbi_list);
+	}
+	mutex_unlock(&gc_sbi_mutex);
+}
+
+void f2fs_gc_sbi_list_del(struct f2fs_sb_info *sbi)
+{
+	mutex_lock(&gc_sbi_mutex);
+	if (sbi->gc_listed) {
+		sbi->gc_listed = false;
+		sbi->rapid_gc = 0;
+		list_del(&sbi->gc_list);
+		rapid_gc_set_wakelock_locked();
+	}
+	mutex_unlock(&gc_sbi_mutex);
+}
+
+static int msm_drm_notifier_callback(struct notifier_block *self,
+				     unsigned long event, void *data)
+{
+	struct msm_drm_notifier *evdata = data;
+	int *blank;
+
+	if (event != MSM_DRM_EVENT_BLANK && event != MSM_DRM_EARLY_EVENT_BLANK)
+		return NOTIFY_OK;
+
+	if (!evdata || !evdata->data || evdata->id != MSM_DRM_PRIMARY_DISPLAY)
+		return NOTIFY_OK;
+
+	blank = evdata->data;
+	switch (*blank) {
+	case MSM_DRM_BLANK_POWERDOWN:
+		screen_on = false;
+		break;
+	case MSM_DRM_BLANK_UNBLANK:
+		screen_on = true;
+		break;
+	}
+
+	return NOTIFY_OK;
+}
+
+static struct notifier_block fb_notifier_block = {
+	.notifier_call = msm_drm_notifier_callback,
+};
+
+void f2fs_init_rapid_gc(void)
+{
+	wakeup_source_init(&gc_wakelock, "f2fs_rapid_gc_wakelock");
+	fb_notifier_block.priority = INT_MAX;
+	msm_drm_register_client(&fb_notifier_block);
+}
+
+void f2fs_destroy_rapid_gc(void)
+{
+	msm_drm_unregister_client(&fb_notifier_block);
+	mutex_lock(&gc_sbi_mutex);
+	if (rapid_gc_ws_held) {
+		rapid_gc_ws_held = false;
+		__pm_relax(&gc_wakelock);
+	}
+	mutex_unlock(&gc_sbi_mutex);
+	wakeup_source_trash(&gc_wakelock);
 }
 
 static int select_gc_type(struct f2fs_sb_info *sbi, int gc_type)
 {
 	int gc_mode = (gc_type == BG_GC) ? GC_CB : GC_GREEDY;
+
+	if (sbi->rapid_gc)
+		return GC_GREEDY;
 
 	switch (sbi->gc_mode) {
 	case GC_IDLE_CB:
