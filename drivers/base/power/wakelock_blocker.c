@@ -21,13 +21,14 @@
 
 #define pr_fmt(fmt) "wakelock_blocker: " fmt
 
+#include <linux/device.h>
 #include <linux/export.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
-#include <linux/pm_wakeup.h>
+#include <linux/ratelimit.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>
 
