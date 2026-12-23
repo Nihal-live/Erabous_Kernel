@@ -840,6 +840,9 @@ drop_it:
 static int hm_d_revalidate_ref(struct dentry *dentry, unsigned int flags, bool weak)
 {
     struct name_snapshot name;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+    struct qstr qname;
+#endif
     struct dentry *parent;
     unsigned int seq;
     int ret;
@@ -860,7 +863,14 @@ static int hm_d_revalidate_ref(struct dentry *dentry, unsigned int flags, bool w
         cond_resched();
     }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+    qname.name = name.name;
+    qname.len = strlen((const char *)name.name);
+    qname.hash = 0;
+    ret = hm_d_revalidate_common(d_inode(parent), &qname, dentry, flags, weak);
+#else
     ret = hm_d_revalidate_common(d_inode(parent), &name.name, dentry, flags, weak);
+#endif
     release_dentry_name_snapshot(&name);
     dput(parent);
     return ret;
