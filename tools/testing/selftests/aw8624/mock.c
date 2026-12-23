@@ -65,9 +65,10 @@ typedef int atomic_t;
 	} while (0)
 #define MSEC_PER_SEC 1000
 #define AW8624_GAIN_FULL 0x80
-#define AW8624_GAIN_LIGHT 0x44
-#define AW8624_GAIN_MEDIUM 0x6C
-#define AW8624_GAIN_STRONG 0x74
+#define AW8624_GAIN_FLOOR 0x40
+#define AW8624_DEFAULT_MIN_ON_MS 25
+/* 0x40 + round((0x80 - 0x40) * 0x3fff / 0x5fff) */
+#define AW8624_TEST_GAIN_LIGHT 0x6b
 #define AW8624_VBAT_REFER 4200
 #define AW8624_VBAT_MIN 3000
 #define AW8624_VBAT_MAX 4500
@@ -159,6 +160,7 @@ struct aw8624 {
 	void *work_queue, *dev;
 	int effects_count, osc_cali_run, effect_type, effect_id, duration;
 	int activate_mode, state, play_mode, ulevel;
+	u32 gain_floor, min_on_ms;
 	unsigned int rtp_file_num, rtp_cnt;
 	u32 play_generation;
 	ktime_t play_requested_at;
@@ -470,6 +472,8 @@ static void setup(void)
 	a.info.effect_max = 170;
 	a.info.gain_flag = 1;
 	a.ulevel = 128;
+	a.gain_floor = AW8624_GAIN_FLOOR;
+	a.min_on_ms = AW8624_DEFAULT_MIN_ON_MS;
 	a.ff_gain = 0xffff;
 	a.ram_init = 1;
 	a.ram.base_addr = 64;
@@ -645,11 +649,11 @@ static void test_gain_and_slots(void)
 	}
 	/* HAL strengths stay ordered without exceeding the software reference. */
 	aw8624_haptic_effect_strength(&a, AW8624_LIGHT_MAGNITUDE);
-	assert(a.level == AW8624_GAIN_LIGHT);
+	assert(a.level == AW8624_TEST_GAIN_LIGHT);
 	aw8624_haptic_effect_strength(&a, AW8624_MEDIUM_MAGNITUDE);
-	assert(a.level == AW8624_GAIN_MEDIUM);
+	assert(a.level == AW8624_GAIN_FULL);
 	aw8624_haptic_effect_strength(&a, AW8624_STRONG_MAGNITUDE);
-	assert(a.level == AW8624_GAIN_STRONG);
+	assert(a.level == AW8624_GAIN_FULL);
 	for (int u = 0; u <= 128; u++)
 		for (int g = 0; g <= 255; g++)
 			for (int i = 0; i < 4; i++) {
@@ -676,7 +680,7 @@ static void test_gain_and_slots(void)
 	aw8624_haptic_play_effect_seq(&a, true);
 	/* DT per-effect scaling still applies to the bounded strong level. */
 	assert(wavseq == 11 &&
-	       written_gain == DIV_ROUND_CLOSEST(AW8624_GAIN_STRONG * 64, AW8624_GAIN_FULL) &&
+	       written_gain == DIV_ROUND_CLOSEST(AW8624_GAIN_FULL * 64, AW8624_GAIN_FULL) &&
 	       start_count == 1);
 	play(7, 0);
 	assert(a.state == 0 && a.exit_in_rtp_loop == 1);
@@ -703,8 +707,8 @@ static void test_ram_gain(void)
 {
 	const u16 magnitudes[] = {0, AW8624_LIGHT_MAGNITUDE,
 		AW8624_MEDIUM_MAGNITUDE, AW8624_STRONG_MAGNITUDE, UINT16_MAX};
-	const int expected[] = {0, AW8624_GAIN_LIGHT,
-		AW8624_GAIN_MEDIUM, AW8624_GAIN_STRONG, AW8624_GAIN_STRONG};
+	const int expected[] = {0, AW8624_TEST_GAIN_LIGHT,
+		AW8624_GAIN_FULL, AW8624_GAIN_FULL, AW8624_GAIN_FULL};
 	s16 data[3];
 
 	setup();
@@ -716,7 +720,7 @@ static void test_ram_gain(void)
 	pre[0].level = 64;
 	a.ff_gain = 0x7fff;
 	aw8624_haptic_play_ram(&a, 0, AW8624_STRONG_MAGNITUDE);
-	assert(written_gain == DIV_ROUND_CLOSEST(AW8624_GAIN_STRONG * 64, AW8624_GAIN_FULL) &&
+	assert(written_gain == DIV_ROUND_CLOSEST(AW8624_GAIN_FULL * 64, AW8624_GAIN_FULL) &&
 	       a.ff_gain == 0xffff);
 
 	/* Active FF_PERIODIC playback must ignore late gain_work writes. */
@@ -725,7 +729,7 @@ static void test_ram_gain(void)
 	a.ff_gain = 0x0202;
 	a.applied_gain = 0x80;
 	aw8624_gain_work_routine(&a.gain_work);
-	assert(written_gain == DIV_ROUND_CLOSEST(AW8624_GAIN_STRONG * 64, AW8624_GAIN_FULL));
+	assert(written_gain == DIV_ROUND_CLOSEST(AW8624_GAIN_FULL * 64, AW8624_GAIN_FULL));
 
 	/* Empty vendor SRAM slots remap TICK/POP and synthesize DOUBLE_CLICK. */
 	pre[0].level = 0x80;
@@ -742,7 +746,7 @@ static void test_ram_gain(void)
 	assert(wavseq_slots[2] == 10 && wavseq_slots[3] == 0);
 	assert(wavloop_slots[0] == 0 && wavloop_slots[1] == 0 &&
 	       wavloop_slots[2] == 0);
-	assert(written_gain == AW8624_GAIN_MEDIUM);
+	assert(written_gain == AW8624_GAIN_FULL);
 
 	assert(upload(0, 7, AW8624_LIGHT_MAGNITUDE, data) == 0);
 	assert(data[1] == 0 && data[2] == 85);
@@ -750,50 +754,62 @@ static void test_ram_gain(void)
 	assert(wavseq_slots[0] == 10 &&
 	       wavseq_slots[1] == (AW8624_BIT_WAVSEQ2_WAIT | 2) &&
 	       wavseq_slots[2] == 10 && wavseq_slots[3] == 0 &&
-	       written_gain == AW8624_GAIN_LIGHT);
+	       written_gain == AW8624_TEST_GAIN_LIGHT);
 
 	aw8624_haptic_play_ram(&a, 2, AW8624_LIGHT_MAGNITUDE);
 	assert(wavseq_slots[0] == 7 && wavseq_slots[1] == 0 &&
-	       written_gain == AW8624_GAIN_LIGHT);
+	       written_gain == AW8624_TEST_GAIN_LIGHT);
 
 	aw8624_haptic_play_ram(&a, 4, AW8624_STRONG_MAGNITUDE);
 	assert(wavseq_slots[0] == 10 && wavseq_slots[1] == 0 &&
-	       written_gain == AW8624_GAIN_STRONG);
+	       written_gain == AW8624_GAIN_FULL);
 
 	aw8624_haptic_play_ram(&a, 0, AW8624_MEDIUM_MAGNITUDE);
 	assert(wavseq_slots[0] == 1 && wavseq_slots[1] == 0 &&
-	       written_gain == AW8624_GAIN_MEDIUM);
+	       written_gain == AW8624_GAIN_FULL);
 
 	/* Battery voltage compensation scales consistently without clipping. */
 	a.ram_vbat_comp = AW8624_HAPTIC_RAM_VBAT_COMP_DISABLE;
 	a.vbat = 3700;
 	aw8624_haptic_play_ram(&a, 0, AW8624_MEDIUM_MAGNITUDE);
-	assert(written_gain == AW8624_GAIN_MEDIUM);
+	assert(written_gain == AW8624_GAIN_FULL);
 
 	a.ram_vbat_comp = AW8624_HAPTIC_RAM_VBAT_COMP_ENABLE;
 	a.vbat = AW8624_VBAT_REFER;
 	aw8624_haptic_play_ram(&a, 0, AW8624_MEDIUM_MAGNITUDE);
-	assert(written_gain == AW8624_GAIN_MEDIUM);
+	assert(written_gain == AW8624_GAIN_FULL);
 
 	a.vbat = 3700;
-	aw8624_haptic_play_ram(&a, 0, AW8624_MEDIUM_MAGNITUDE);
-	assert(written_gain == DIV_ROUND_CLOSEST(AW8624_GAIN_MEDIUM * 4200, 3700));
+	aw8624_haptic_play_ram(&a, 0, AW8624_LIGHT_MAGNITUDE);
+	assert(written_gain == DIV_ROUND_CLOSEST(AW8624_TEST_GAIN_LIGHT * 4200, 3700));
 
 	a.vbat = 3200;
 	aw8624_haptic_play_ram(&a, 0, AW8624_STRONG_MAGNITUDE);
 	assert(written_gain == AW8624_GAIN_FULL);
 
 	a.vbat = 4350;
-	aw8624_haptic_play_ram(&a, 0, AW8624_STRONG_MAGNITUDE);
-	assert(written_gain == DIV_ROUND_CLOSEST(AW8624_GAIN_STRONG * 4200, 4350));
+	aw8624_haptic_play_ram(&a, 0, AW8624_LIGHT_MAGNITUDE);
+	assert(written_gain == DIV_ROUND_CLOSEST(AW8624_TEST_GAIN_LIGHT * 4200, 4350));
 	a.ram_vbat_comp = AW8624_HAPTIC_RAM_VBAT_COMP_DISABLE;
+	/* Runtime gain_floor and min_on_ms tunables take effect immediately. */
+	a.gain_floor = AW8624_GAIN_FULL;
+	aw8624_haptic_play_ram(&a, 0, AW8624_LIGHT_MAGNITUDE);
+	assert(written_gain == AW8624_GAIN_FULL);
+	a.min_on_ms = 0;
+	a.state = 1;
+	a.activate_mode = AW8624_HAPTIC_ACTIVATE_RAM_LOOP_MODE;
+	a.duration = 1;
+	a.timer.active = false;
+	aw8624_vibrator_work_routine(&a.vibrator_work);
+	assert(a.timer.active && a.duration == 1);
 	cleanup();
 }
 
 static void test_timed_playback(void)
 {
 	const int requested[] = {0, 1, 20, 49, 50, 1000, 65535};
-	const int expected[] = {50, 1, 20, 49, 50, 1000, 65535};
+	const int stored[] = {50, 1, 20, 49, 50, 1000, 65535};
+	const int expected[] = {50, 25, 25, 49, 50, 1000, 65535};
 	const int modes[] = {AW8624_HAPTIC_ACTIVATE_RAM_LOOP_MODE,
 		AW8624_HAPTIC_ACTIVATE_CONT_MODE};
 
@@ -808,7 +824,7 @@ static void test_timed_playback(void)
 			start_count = 0;
 			aw8624_vibrator_work_routine(&a.vibrator_work);
 			assert(start_count == 1 && a.timer.active);
-			assert(a.duration == expected[i]);
+			assert(a.duration == stored[i]);
 			assert(a.timer.remaining_us == (s64)expected[i] * 1000);
 		}
 	}
@@ -845,7 +861,7 @@ static void test_firmware_worker(void)
 	aw8624_rtp_work_routine(&a.rtp_work);
 	assert(wavseq == 1 && start_count == 1 && a.effect_id == 85 &&
 	       a.activate_mode == AW8624_HAPTIC_ACTIVATE_RTP_MODE);
-	assert(!wake_active && a.rtp_file_num == 65 && written_gain == AW8624_GAIN_STRONG);
+	assert(!wake_active && a.rtp_file_num == 65 && written_gain == AW8624_GAIN_FULL);
 	start_count = 0;
 	wavseq = -1;
 	fw_action = FW_STOP;
@@ -874,7 +890,7 @@ static void test_firmware_worker(void)
 	aw8624_rtp_work_routine(&a.rtp_work);
 	assert(start_count == 1 && aw8624_rtp && aw8624_rtp->len == 200 && !wake_active);
 	assert(a.rtp_file_num == 65 && a.play_mode == AW8624_HAPTIC_RTP_MODE &&
-	       written_gain == AW8624_GAIN_STRONG);
+	       written_gain == AW8624_GAIN_FULL);
 	start_count = 0;
 	preload_streaming = 1;
 	aw8624_rtp_work_routine(&a.rtp_work);
@@ -951,15 +967,15 @@ static void test_constant_and_stale_stop(void)
 	assert(a.play.vmax_mv == AW8624_STRONG_MAGNITUDE);
 	aw8624_vibrator_work_routine(&a.vibrator_work);
 	/* First timed keypress starts at unity despite stale constant.level. */
-	assert(start_count == 1 && written_gain == AW8624_GAIN_STRONG);
+	assert(start_count == 1 && written_gain == AW8624_GAIN_FULL);
 
 	/* Explicit FF_GAIN updates rescale HAL [0..0x7fff] onto full range. */
 	aw8624_haptics_set_gain(&input, 0x4000);
 	aw8624_gain_work_routine(&a.gain_work);
-	assert(written_gain == ((128 * AW8624_GAIN_STRONG / 128) * 0x8001) / 65535);
+	assert(written_gain == ((128 * AW8624_GAIN_FULL / 128) * 0x8001) / 65535);
 	aw8624_haptics_set_gain(&input, 0x7fff);
 	aw8624_gain_work_routine(&a.gain_work);
-	assert(written_gain == AW8624_GAIN_STRONG);
+	assert(written_gain == AW8624_GAIN_FULL);
 
 	/* Stopping playback clears leftover FF_GAIN back to unity. */
 	play(6, 0);
@@ -971,7 +987,7 @@ static void test_constant_and_stale_stop(void)
 	play(1, 1);
 	assert(a.ff_gain == 0xffff);
 	aw8624_vibrator_work_routine(&a.vibrator_work);
-	assert(written_gain == AW8624_GAIN_MEDIUM);
+	assert(written_gain == AW8624_GAIN_FULL);
 
 	/* Stale queued rtp_work must not stop a newer active RAM playback. */
 	assert(upload(2, 85, AW8624_STRONG_MAGNITUDE, data) == 0);
