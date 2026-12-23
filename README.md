@@ -108,7 +108,7 @@ While the unified `miatoll` build supports all four variants above, all telemetr
 
 ## 🧪 Recent Session — 24 December 2026
 
-A gentle, complete write-up with reasoning, measurements and trade-offs lives in [`Documentation/ERABOUS_SESSION_2026-12-24.md`](Documentation/ERABOUS_SESSION_2026-12-24.md).
+A gentle, complete write-up with reasoning, measurements and trade-offs lives in [`Documentation/ERABOUS_SESSION_2026-12-24.md`](Documentation/ERABOUS_SESSION_2026-12-24.md). The full list of everything ported, reverted, or intentionally skipped on this branch is in [`Documentation/ERABOUS_PORTS.md`](Documentation/ERABOUS_PORTS.md).
 
 - 🚀 **KGSL timeline + `GPU_AUX_COMMAND` + syncpoint timelines** backported from msm-4.19, including the `numsyncs` bounds check (CVE-2023-33106); GPU health checked clean.
 - 🎨 **`CONFIG_TRACE_GPU_MEM`** enabled so Android's `gpu_mem` accounting can see per-process and global GPU memory.
