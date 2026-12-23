@@ -26,6 +26,8 @@ struct sugov_tunables {
 	struct gov_attr_set attr_set;
 	unsigned int		up_rate_limit_us;
 	unsigned int		down_rate_limit_us;
+	unsigned int		hispeed_freq;
+	unsigned int		hispeed_load;
 	bool iowait_boost_enable;
 };
 
@@ -223,6 +225,16 @@ static unsigned int get_next_freq(struct sugov_policy *sg_policy,
 				policy->cpuinfo.max_freq : policy->cur;
 
 	freq = (freq + (freq >> 2)) * util / max;
+
+	/*
+	 * Hispeed boost: if utilization exceeds hispeed_load percent, jump to
+	 * at least hispeed_freq. This is the per-policy knob Android post-boot
+	 * scripts write under cpufreq/schedutil/{hispeed_freq,hispeed_load}.
+	 */
+	if (sg_policy->tunables->hispeed_freq &&
+	    util * 100 > max * sg_policy->tunables->hispeed_load &&
+	    freq < sg_policy->tunables->hispeed_freq)
+		freq = sg_policy->tunables->hispeed_freq;
 
 	if (freq == sg_policy->cached_raw_freq && sg_policy->next_freq != UINT_MAX)
 		return sg_policy->next_freq;
@@ -593,15 +605,61 @@ static ssize_t iowait_boost_enable_store(struct gov_attr_set *attr_set,
         return count;
 }
 
+static ssize_t hispeed_freq_show(struct gov_attr_set *attr_set, char *buf)
+{
+	struct sugov_tunables *tunables = to_sugov_tunables(attr_set);
+
+	return sprintf(buf, "%u\n", tunables->hispeed_freq);
+}
+
+static ssize_t hispeed_freq_store(struct gov_attr_set *attr_set,
+				  const char *buf, size_t count)
+{
+	struct sugov_tunables *tunables = to_sugov_tunables(attr_set);
+	unsigned int val;
+
+	if (kstrtouint(buf, 10, &val))
+		return -EINVAL;
+
+	tunables->hispeed_freq = val;
+	return count;
+}
+
+static ssize_t hispeed_load_show(struct gov_attr_set *attr_set, char *buf)
+{
+	struct sugov_tunables *tunables = to_sugov_tunables(attr_set);
+
+	return sprintf(buf, "%u\n", tunables->hispeed_load);
+}
+
+static ssize_t hispeed_load_store(struct gov_attr_set *attr_set,
+				  const char *buf, size_t count)
+{
+	struct sugov_tunables *tunables = to_sugov_tunables(attr_set);
+	unsigned int val;
+
+	if (kstrtouint(buf, 10, &val))
+		return -EINVAL;
+	if (val > 100)
+		return -EINVAL;
+
+	tunables->hispeed_load = val;
+	return count;
+}
+
 static struct governor_attr up_rate_limit_us = __ATTR_RW(up_rate_limit_us);
 static struct governor_attr down_rate_limit_us = __ATTR_RW(down_rate_limit_us);
 static struct governor_attr iowait_boost_enable =
 	__ATTR_RW(iowait_boost_enable);
+static struct governor_attr hispeed_freq = __ATTR_RW(hispeed_freq);
+static struct governor_attr hispeed_load = __ATTR_RW(hispeed_load);
 
 static struct attribute *sugov_attributes[] = {
 	&up_rate_limit_us.attr,
 	&down_rate_limit_us.attr,
 	&iowait_boost_enable.attr,
+	&hispeed_freq.attr,
+	&hispeed_load.attr,
 	NULL
 };
 
@@ -726,6 +784,8 @@ static void sugov_tunables_save(struct cpufreq_policy *policy,
 
 	cached->up_rate_limit_us = tunables->up_rate_limit_us;
 	cached->down_rate_limit_us = tunables->down_rate_limit_us;
+	cached->hispeed_freq = tunables->hispeed_freq;
+	cached->hispeed_load = tunables->hispeed_load;
 }
 
 static void sugov_clear_global_tunables(void)
@@ -745,6 +805,8 @@ static void sugov_tunables_restore(struct cpufreq_policy *policy)
 
 	tunables->up_rate_limit_us = cached->up_rate_limit_us;
 	tunables->down_rate_limit_us = cached->down_rate_limit_us;
+	tunables->hispeed_freq = cached->hispeed_freq;
+	tunables->hispeed_load = cached->hispeed_load;
 	/*
 	 * No update_min_rate_limit_ns() here: this runs from sugov_init()
 	 * before sugov_start() has filled in up_rate_delay_ns and
@@ -799,6 +861,8 @@ static int sugov_init(struct cpufreq_policy *policy)
 	tunables->up_rate_limit_us = 500;
 	tunables->down_rate_limit_us =
 		cpumask_test_cpu(0, policy->related_cpus) ? 20000 : 30000;
+	tunables->hispeed_freq = 0;
+	tunables->hispeed_load = 90;
 	tunables->iowait_boost_enable = true;
 
 	policy->governor_data = sg_policy;
