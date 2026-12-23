@@ -1382,13 +1382,6 @@ static void aw8624_resolve_ram_effect(struct aw8624 *aw8624,
 
 	*seq0 = effect_id;
 	*seq2 = -1;
-
-	/* Pixel-like crisp CLICK: use the 15 ms full-strength wf_9 waveform. */
-	if (valid_mask && effect_id == 0 && (valid_mask & (1U << 9))) {
-		*seq0 = 9;
-		return;
-	}
-
 	if (!valid_mask || effect_id < 0 || effect_id >= AW8624_MAX_RAM_WAVES ||
 	    (valid_mask & (1U << effect_id)))
 		return;
