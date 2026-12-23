@@ -1,0 +1,1736 @@
+Using Neutron Clang toolchain: /home/runner/neutron-clang/bin
+Neutron clang version 24.0.0git (https://github.com/llvm/llvm-project.git f42c87ba2c70219b1f4ad1f031a5b6a1ea6603fb)
+Target: x86_64-unknown-linux-gnu
+ccache enabled: ccache version 4.9.1
+[ksu-nova]   ok: kernel 4.14, defconfig arch/arm64/configs/vendor/xiaomi/miatoll_defconfig
+[ksu-nova]   ok: ref 'c776d8abddc2e67a4cfed5f2b6acff0f6869ada1' is a pinned commit (validated by the fetch)
+[ksu-nova]   ok: SukiSU-Nova checked out at c776d8abddc2e67a4cfed5f2b6acff0f6869ada1
+[ksu-builtin] ok: drivers/Makefile + drivers/Kconfig wired
+[ksu-nova]   security/selinux/hooks.c: SELinux-hide glue already removed
+[ksu-nova]   security/selinux/selinuxfs.c: SELinux-hide glue already removed
+[ksu-builtin] ok: current builtin driver wired to Erabous inline SUSFS hooks (KPM disabled)
+SukiSU-Nova: c776d8a 1
+##### extension / handler registration #####
+drivers/kernelsu/extension/susfs_extension.h:25:/* ops table consumed by ksu_register_extension_handler() in extension.c */
+drivers/kernelsu/extension/kpm.c:3: * KPM extension wiring. Connects KSU_EXTENSION_KPM to the KPM
+drivers/kernelsu/extension/kpm.c:7: * KSU_EXTENSION_SET returns -EOPNOTSUPP.
+drivers/kernelsu/extension/kpm.c:79:	 * it, also update the KSU_EXTENSION_FORCE_* macros. Today no
+drivers/kernelsu/extension/kpm.c:83:	u32 op = KSU_EXTENSION_FORCE_OP(value);
+drivers/kernelsu/extension/kpm.c:84:	u32 arg = KSU_EXTENSION_FORCE_ARG(value);
+drivers/kernelsu/extension/extension.h:13: *                  KSU_EXTENSION_SET calls ops->set; KSU_EXTENSION_GET
+drivers/kernelsu/extension/extension.h:16: *                  has no runtime SET. KSU_EXTENSION_SET returns
+drivers/kernelsu/extension/extension.h:22: * (KSU_EXTENSION_FLAG_*) rather than inferred from which callbacks happen
+drivers/kernelsu/extension/extension.h:35: * Wipe (KSU_EXTENSION_WIPE) goes through handler->wipe, a
+drivers/kernelsu/extension/extension.h:48:    /* read sticky enable bit. KSU_EXTENSION_OP_GET. */
+drivers/kernelsu/extension/extension.h:50:    /* write sticky enable bit. KSU_EXTENSION_OP_SET. */
+drivers/kernelsu/extension/extension.h:84:     * Semantic capability bits (KSU_EXTENSION_FLAG_*) advertised through
+drivers/kernelsu/extension/extension.h:100:     * Callers that predate KSU_EXTENSION_ABI send api_version 0 and are
+drivers/kernelsu/extension/extension.h:111:    /* optional, used to clear runtime state on KSU_EXTENSION_WIPE */
+drivers/kernelsu/extension/extension.h:115:int ksu_register_extension_handler(const struct ksu_extension_handler *handler);
+drivers/kernelsu/extension/extension.h:142:/* Wipe an extension's state. Used by KSU_EXTENSION_WIPE. */
+drivers/kernelsu/extension/extension.h:148: * KSU_EXTENSION_ENUM so userspace does not keep a mirror of the handler
+drivers/kernelsu/extension/extension.h:183: *       into the u64 using the KSU_EXTENSION_FORCE_* macros below.
+drivers/kernelsu/extension/extension.h:209: *   u64 v = KSU_EXTENSION_FORCE_PACK(7, 0x42);
+drivers/kernelsu/extension/extension.h:210: *   if (KSU_EXTENSION_FORCE_OP(v) != SUKISU_KPM_VERSION) ...;
+drivers/kernelsu/extension/extension.h:211: *   do_thing_with(KSU_EXTENSION_FORCE_ARG(v));
+drivers/kernelsu/extension/extension.h:220:#define KSU_EXTENSION_FORCE_OP(value) ((u32)((value) & 0xffffffffu))
+drivers/kernelsu/extension/extension.h:221:#define KSU_EXTENSION_FORCE_ARG(value) ((u32)((value) >> 32))
+drivers/kernelsu/extension/extension.h:222:#define KSU_EXTENSION_FORCE_PACK(op, arg) \
+drivers/kernelsu/extension/extension.c:14:static const struct ksu_extension_handler *extension_handlers[KSU_EXTENSION_MAX];
+drivers/kernelsu/extension/extension.c:18:static const char *const extension_names[KSU_EXTENSION_MAX] = {
+drivers/kernelsu/extension/extension.c:19:    [KSU_EXTENSION_KPM] = "kpm",
+drivers/kernelsu/extension/extension.c:20:    [KSU_EXTENSION_CPU_SPOOF] = "cpu_spoof",
+drivers/kernelsu/extension/extension.c:21:    [KSU_EXTENSION_UMOUNT_PATHS] = "umount_paths",
+drivers/kernelsu/extension/extension.c:22:    [KSU_EXTENSION_DYNAMIC_MANAGER] = "dynamic_manager",
+drivers/kernelsu/extension/extension.c:23:    [KSU_EXTENSION_SUSFS] = "susfs",
+drivers/kernelsu/extension/extension.c:24:    [KSU_EXTENSION_VERSION_SPOOF] = "version_spoof",
+drivers/kernelsu/extension/extension.c:36:static u64 extension_forced_values[KSU_EXTENSION_MAX];
+drivers/kernelsu/extension/extension.c:37:static DECLARE_BITMAP(extension_forced_mask, KSU_EXTENSION_MAX);
+drivers/kernelsu/extension/extension.c:38:static DECLARE_BITMAP(extension_forced_pending, KSU_EXTENSION_MAX);
+drivers/kernelsu/extension/extension.c:56:        return *id < KSU_EXTENSION_MAX ? 0 : -EINVAL;
+drivers/kernelsu/extension/extension.c:59:    for (i = 0; i < KSU_EXTENSION_MAX; i++) {
+drivers/kernelsu/extension/extension.c:158:    bool declares_toggle = !!(handler->caps & KSU_EXTENSION_FLAG_STICKY);
+drivers/kernelsu/extension/extension.c:160:    if (handler->caps & (KSU_FEATURE_FLAG_SUPPORTED | KSU_EXTENSION_FLAG_FORCED)) {
+drivers/kernelsu/extension/extension.c:171:    if ((handler->caps & KSU_EXTENSION_FLAG_PERSIST) && !has_setter) {
+drivers/kernelsu/extension/extension.c:176:    if (handler->min_api_version > KSU_EXTENSION_API_VERSION) {
+drivers/kernelsu/extension/extension.c:178:               handler->min_api_version, KSU_EXTENSION_API_VERSION);
+drivers/kernelsu/extension/extension.c:185:int ksu_register_extension_handler(const struct ksu_extension_handler *handler)
+drivers/kernelsu/extension/extension.c:190:    if (handler->extension_id >= KSU_EXTENSION_MAX)
+drivers/kernelsu/extension/extension.c:207:    pr_info("extension: registered handler for %s (id=%u, caps=0x%x, min_api=%u)\n",
+drivers/kernelsu/extension/extension.c:219:    if (extension_id >= KSU_EXTENSION_MAX)
+drivers/kernelsu/extension/extension.c:229:    pr_info("extension: unregistered handler for id=%u\n", extension_id);
+drivers/kernelsu/extension/extension.c:240:    if (extension_id >= KSU_EXTENSION_MAX)
+drivers/kernelsu/extension/extension.c:299:    for (id = 0; id < KSU_EXTENSION_MAX; id++) {
+drivers/kernelsu/extension/extension.c:325:    if (extension_id >= KSU_EXTENSION_MAX)
+drivers/kernelsu/extension/extension.c:357:    return extension_id < KSU_EXTENSION_MAX &&
+drivers/kernelsu/extension/extension.c:366:    if (extension_id >= KSU_EXTENSION_MAX)
+drivers/kernelsu/extension/extension.c:387:    if (extension_id >= KSU_EXTENSION_MAX)
+drivers/kernelsu/extension/extension.c:437:    for_each_set_bit (id, extension_forced_pending, KSU_EXTENSION_MAX) {
+drivers/kernelsu/extension/extension.c:495:    for (i = 0; i < KSU_EXTENSION_MAX; i++)
+drivers/kernelsu/extension/extension.c:517:    /* KPM exposes .get (so KSU_EXTENSION_GET reports CONFIG_KPM)
+drivers/kernelsu/extension/extension.c:524:        .extension_id = KSU_EXTENSION_KPM,
+drivers/kernelsu/extension/extension.c:534:        .extension_id = KSU_EXTENSION_CPU_SPOOF,
+drivers/kernelsu/extension/extension.c:542:        .extension_id = KSU_EXTENSION_UMOUNT_PATHS,
+##### susfs uname spoof #####
+drivers/kernelsu/supercall/supercall.c:124:#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
+drivers/kernelsu/supercall/supercall.c:126:			susfs_set_uname(arg);
+drivers/kernelsu/supercall/supercall.c:128:#endif // CONFIG_KSU_SUSFS_SPOOF_UNAME
+drivers/kernelsu/supercall/toolkit.h:24:#define CHANGE_SPOOF_UNAME	10012	// spoof uname
+drivers/kernelsu/supercall/toolkit.h:52:	if (magic2 == CHANGE_SPOOF_UNAME)
+drivers/kernelsu/Kconfig:195:config KSU_SUSFS_SPOOF_UNAME
+KernelSU/kernel/supercall/supercall.c:124:#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
+KernelSU/kernel/supercall/supercall.c:126:			susfs_set_uname(arg);
+KernelSU/kernel/supercall/supercall.c:128:#endif // CONFIG_KSU_SUSFS_SPOOF_UNAME
+KernelSU/kernel/supercall/toolkit.h:24:#define CHANGE_SPOOF_UNAME	10012	// spoof uname
+KernelSU/kernel/supercall/toolkit.h:52:	if (magic2 == CHANGE_SPOOF_UNAME)
+KernelSU/kernel/Kconfig:195:config KSU_SUSFS_SPOOF_UNAME
+fs/susfs.c:837:#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
+fs/susfs.c:842:void susfs_set_uname(void __user **user_info) {
+fs/susfs.c:891:#endif // #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
+fs/susfs.c:1885:#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
+fs/susfs.c:1886:	info->err = copy_config_to_buf("CONFIG_KSU_SUSFS_SPOOF_UNAME\n", buf_ptr, &copied_size, SUSFS_ENABLED_FEATURES_SIZE);
+include/linux/susfs.h:108:#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
+include/linux/susfs.h:216:#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
+include/linux/susfs.h:217:void susfs_set_uname(void __user **user_info);
+##### susfs handler id / caps / api #####
+drivers/kernelsu/extension/cpu_spoof.c:254:					unsigned long *caps =
+drivers/kernelsu/extension/cpu_spoof.c:257:						caps = (unsigned long *)find_kernel_symbol_exact(
+drivers/kernelsu/extension/extension.h:104:    u32 min_api_version;
+drivers/kernelsu/extension/extension.c:146:    return !handler->min_api_version || caller >= handler->min_api_version;
+drivers/kernelsu/extension/extension.c:176:    if (handler->min_api_version > KSU_EXTENSION_API_VERSION) {
+drivers/kernelsu/extension/extension.c:177:        pr_err("extension: %s: min_api_version %u exceeds ABI %u\n", name,
+drivers/kernelsu/extension/extension.c:178:               handler->min_api_version, KSU_EXTENSION_API_VERSION);
+drivers/kernelsu/extension/extension.c:207:    pr_info("extension: registered handler for %s (id=%u, caps=0x%x, min_api=%u)\n",
+drivers/kernelsu/extension/extension.c:209:            handler->caps, handler->min_api_version);
+drivers/kernelsu/extension/extension.c:247:    *caps = 0;
+drivers/kernelsu/extension/extension.c:263:                handler->min_api_version);
+drivers/kernelsu/extension/extension.c:274:    *caps = KSU_FEATURE_FLAG_SUPPORTED | handler->caps;
+drivers/kernelsu/extension/extension.c:281:            *caps = 0;
+drivers/kernelsu/extension/extension.c:308:        desc->caps = KSU_FEATURE_FLAG_SUPPORTED | handler->caps;
+drivers/kernelsu/extension/extension.c:309:        desc->min_api_version = handler->min_api_version;
+drivers/kernelsu/extension/extension.c:527:        .caps = 0,
+drivers/kernelsu/extension/extension.c:537:        .caps = 0,
+drivers/kernelsu/extension/extension.c:544:        .caps = 0,
+drivers/kernelsu/extension/extension.c:557:        .caps = KSU_EXTENSION_FLAG_STICKY | KSU_EXTENSION_FLAG_PERSIST,
+drivers/kernelsu/extension/extension.c:570:        .caps = 0,
+drivers/kernelsu/supercall/dispatch.c:820:            u32 caps = 0;
+drivers/kernelsu/supercall/dispatch.c:835:        u32 caps = 0;
+drivers/kernelsu/include/uapi/extension.h:145: * `min_api_version` is the lowest caller ABI the handler accepts (0 = any).
+drivers/kernelsu/include/uapi/extension.h:150:    __u32 min_api_version;
+KernelSU/uapi/extension.h:145: * `min_api_version` is the lowest caller ABI the handler accepts (0 = any).
+KernelSU/uapi/extension.h:150:    __u32 min_api_version;
+KernelSU/kernel/extension/cpu_spoof.c:254:					unsigned long *caps =
+KernelSU/kernel/extension/cpu_spoof.c:257:						caps = (unsigned long *)find_kernel_symbol_exact(
+KernelSU/kernel/extension/extension.h:104:    u32 min_api_version;
+KernelSU/kernel/extension/extension.c:146:    return !handler->min_api_version || caller >= handler->min_api_version;
+KernelSU/kernel/extension/extension.c:176:    if (handler->min_api_version > KSU_EXTENSION_API_VERSION) {
+KernelSU/kernel/extension/extension.c:177:        pr_err("extension: %s: min_api_version %u exceeds ABI %u\n", name,
+KernelSU/kernel/extension/extension.c:178:               handler->min_api_version, KSU_EXTENSION_API_VERSION);
+KernelSU/kernel/extension/extension.c:207:    pr_info("extension: registered handler for %s (id=%u, caps=0x%x, min_api=%u)\n",
+KernelSU/kernel/extension/extension.c:209:            handler->caps, handler->min_api_version);
+KernelSU/kernel/extension/extension.c:247:    *caps = 0;
+KernelSU/kernel/extension/extension.c:263:                handler->min_api_version);
+KernelSU/kernel/extension/extension.c:274:    *caps = KSU_FEATURE_FLAG_SUPPORTED | handler->caps;
+KernelSU/kernel/extension/extension.c:281:            *caps = 0;
+KernelSU/kernel/extension/extension.c:308:        desc->caps = KSU_FEATURE_FLAG_SUPPORTED | handler->caps;
+##### manager signature table #####
+drivers/kernelsu/extension/version_spoof.c:22:    if (cmd->mask & ~KSU_VERSION_SPOOF_MASK_ALL)
+drivers/kernelsu/extension/version_spoof.c:24:    if ((cmd->mask & KSU_VERSION_SPOOF_FULL_VERSION) &&
+drivers/kernelsu/extension/version_spoof.c:33:    if (cmd->mask & KSU_VERSION_SPOOF_FULL_VERSION)
+drivers/kernelsu/extension/version_spoof.c:51:    case KSU_VERSION_SPOOF_IO_GET:
+drivers/kernelsu/extension/version_spoof.c:54:        cmd.working_version = version_spoof.mask & KSU_VERSION_SPOOF_WORKING_VERSION
+drivers/kernelsu/extension/version_spoof.c:55:            ? version_spoof.working_version : KERNEL_SU_VERSION;
+drivers/kernelsu/extension/version_spoof.c:56:        cmd.uapi_version = version_spoof.mask & KSU_VERSION_SPOOF_UAPI_VERSION
+drivers/kernelsu/extension/version_spoof.c:58:        if (version_spoof.mask & KSU_VERSION_SPOOF_FULL_VERSION)
+drivers/kernelsu/extension/version_spoof.c:61:            strscpy(cmd.full_version, KSU_VERSION_FULL, sizeof(cmd.full_version));
+drivers/kernelsu/extension/version_spoof.c:62:        cmd.default_working_version = KERNEL_SU_VERSION;
+drivers/kernelsu/extension/version_spoof.c:64:        strscpy(cmd.default_full_version, KSU_VERSION_FULL, sizeof(cmd.default_full_version));
+drivers/kernelsu/extension/version_spoof.c:69:    case KSU_VERSION_SPOOF_IO_SET:
+drivers/kernelsu/extension/version_spoof.c:72:    case KSU_VERSION_SPOOF_IO_RESET:
+drivers/kernelsu/extension/version_spoof.c:96:    if (version_spoof.mask & KSU_VERSION_SPOOF_WORKING_VERSION)
+drivers/kernelsu/extension/version_spoof.c:98:    if (version_spoof.mask & KSU_VERSION_SPOOF_UAPI_VERSION)
+drivers/kernelsu/extension/version_spoof.c:106:    if (version_spoof.mask & KSU_VERSION_SPOOF_WORKING_VERSION)
+drivers/kernelsu/extension/version_spoof.c:114:    if (version_spoof.mask & KSU_VERSION_SPOOF_FULL_VERSION)
+drivers/kernelsu/core/boot.c:71:	pr_info("welcome to KernelSU version " __stringify(KERNEL_SU_VERSION) ", package name " KSU_PACKAGE_NAME "\n");
+drivers/kernelsu/supercall/dispatch.c:20:	struct ksu_get_info_cmd cmd = { .version = KERNEL_SU_VERSION, .flags = 0 };
+drivers/kernelsu/supercall/dispatch.c:55:	struct ksu_get_info_legacy_cmd cmd = { .version = KERNEL_SU_VERSION, .flags = 0 };
+drivers/kernelsu/supercall/dispatch.c:656:	strscpy(cmd.version_full, KSU_VERSION_FULL, sizeof(cmd.version_full));
+drivers/kernelsu/include/ksu.h:4:#define KERNEL_SU_VERSION KSU_VERSION
+drivers/kernelsu/include/ksu.h:16:#ifndef KSU_VERSION_FULL
+drivers/kernelsu/include/ksu.h:17:#define KSU_VERSION_FULL "v3.x-00000000@unknown"
+drivers/kernelsu/include/uapi/extension.h:276:#define KSU_VERSION_SPOOF_IO_GET   1u
+drivers/kernelsu/include/uapi/extension.h:277:#define KSU_VERSION_SPOOF_IO_SET   2u
+drivers/kernelsu/include/uapi/extension.h:278:#define KSU_VERSION_SPOOF_IO_RESET 3u
+drivers/kernelsu/include/uapi/extension.h:279:#define KSU_VERSION_SPOOF_WORKING_VERSION (1u << 0)
+drivers/kernelsu/include/uapi/extension.h:280:#define KSU_VERSION_SPOOF_FULL_VERSION    (1u << 1)
+drivers/kernelsu/include/uapi/extension.h:281:#define KSU_VERSION_SPOOF_UAPI_VERSION    (1u << 2)
+##### KSU/SUSFS in defconfig #####
+858:# SukiSU-Nova `builtin` (SUSFS inline hook mode).
+859:# CONFIG_KSU_SUSFS selects the inline hook backend. The current builtin
+860:# driver provides CONFIG_KSU_SUSFS_INLINE_HOOK and enables it by default.
+863:# drivers/input/input.c, guarded by CONFIG_KSU_SUSFS.
+864:CONFIG_KSU=y
+866:# SUSFS kernel-side addon (version: SUSFS_VERSION in include/linux/susfs.h). Same set as the sibling branch: every
+870:CONFIG_KSU_SUSFS=y
+871:CONFIG_KSU_SUSFS_SUS_PATH=y
+872:CONFIG_KSU_SUSFS_SUS_MOUNT=y
+873:CONFIG_KSU_SUSFS_SUS_KSTAT=y
+874:CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+875:CONFIG_KSU_SUSFS_ENABLE_LOG=y
+876:CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+877:CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+878:CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+879:CONFIG_KSU_SUSFS_SUS_MAP=y
+880:CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
+881:CONFIG_KSU_SUSFS_SUS_SU=y
+981:#   * BakaSU's inline hook (CONFIG_KSU_SUSFS) needs no kprobes at all: every
+982:#     hook is an explicit call site, and the defconfig states CONFIG_KSU_SUSFS
+989:#     is the intended answer on a kernel with the inline SUSFS hook.
+===== END DIAGNOSTIC 1 =====
+make[1]: Entering directory '/home/runner/work/Erabous_Kernel/Erabous_Kernel/out'
+  HOSTCC  scripts/basic/fixdep
+  GEN     ./Makefile
+  HOSTCC  scripts/kconfig/conf.o
+  SHIPPED scripts/kconfig/zconf.tab.c
+  SHIPPED scripts/kconfig/zconf.lex.c
+  HOSTCC  scripts/kconfig/zconf.tab.o
+  HOSTLD  scripts/kconfig/conf
+#
+# configuration written to .config
+#
+make[1]: Leaving directory '/home/runner/work/Erabous_Kernel/Erabous_Kernel/out'
+##### resolved out/.config KSU/SUSFS #####
+976:# CONFIG_NETFILTER_XT_TARGET_CHECKSUM is not set
+4987:CONFIG_KSU=y
+4988:CONFIG_KSU_LSM_SECURITY_HOOKS=y
+4989:CONFIG_KSU_FEATURE_ADBROOT=y
+4990:# CONFIG_KSU_HOSTSREDIRECT is not set
+4991:# CONFIG_KSU_ENABLE_FULL_UID_CHECKS is not set
+4992:# CONFIG_KSU_THRONE_TRACKER_ALWAYS_THREADED is not set
+4993:# CONFIG_KSU_NOPRINTK is not set
+4994:# CONFIG_KSU_SHELL_HAS_SU_ALWAYS is not set
+4995:# CONFIG_KSU_DEBUG is not set
+4996:CONFIG_KSU_HEURISTIC_IN_TREE_BUILD=y
+5000:# KernelSU - SUSFS
+5002:CONFIG_KSU_SUSFS=y
+5003:CONFIG_KSU_SUSFS_INLINE_HOOK=y
+5004:CONFIG_KSU_SUSFS_SUS_PATH=y
+5005:CONFIG_KSU_SUSFS_SUS_MOUNT=y
+5006:CONFIG_KSU_SUSFS_SUS_KSTAT=y
+5007:CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+5008:CONFIG_KSU_SUSFS_ENABLE_LOG=y
+5009:CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+5010:CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+5011:CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+5012:CONFIG_KSU_SUSFS_SUS_MAP=y
+5013:CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
+===== END DIAGNOSTIC 2 =====
+make[1]: Entering directory '/home/runner/work/Erabous_Kernel/Erabous_Kernel/out'
+  CHK     include/generated/uapi/linux/version.h
+  UPD     include/generated/uapi/linux/version.h
+  WRAP    arch/arm64/include/generated/uapi/asm/errno.h
+  WRAP    arch/arm64/include/generated/uapi/asm/ioctl.h
+  WRAP    arch/arm64/include/generated/uapi/asm/ioctls.h
+  WRAP    arch/arm64/include/generated/uapi/asm/ipcbuf.h
+  WRAP    arch/arm64/include/generated/uapi/asm/kvm_para.h
+  WRAP    arch/arm64/include/generated/uapi/asm/mman.h
+  WRAP    arch/arm64/include/generated/uapi/asm/msgbuf.h
+  WRAP    arch/arm64/include/generated/uapi/asm/poll.h
+  WRAP    arch/arm64/include/generated/uapi/asm/resource.h
+  WRAP    arch/arm64/include/generated/uapi/asm/sembuf.h
+  WRAP    arch/arm64/include/generated/uapi/asm/shmbuf.h
+  WRAP    arch/arm64/include/generated/uapi/asm/socket.h
+  WRAP    arch/arm64/include/generated/uapi/asm/sockios.h
+  WRAP    arch/arm64/include/generated/uapi/asm/swab.h
+  WRAP    arch/arm64/include/generated/uapi/asm/termbits.h
+  WRAP    arch/arm64/include/generated/uapi/asm/termios.h
+  WRAP    arch/arm64/include/generated/uapi/asm/types.h
+  HOSTCC  scripts/unifdef
+  INSTALL include/asm-generic (37 files)
+  INSTALL include/drm (27 files)
+  INSTALL include/linux (538 files)
+  INSTALL include/linux/android (2 files)
+  INSTALL include/linux/byteorder (2 files)
+  INSTALL include/linux/caif (2 files)
+  INSTALL include/linux/can (6 files)
+  INSTALL include/linux/cifs (1 file)
+  INSTALL include/linux/dvb (8 files)
+  INSTALL include/linux/genwqe (1 file)
+  INSTALL include/linux/hdlc (1 file)
+  INSTALL include/linux/hsi (2 files)
+  INSTALL include/linux/iio (2 files)
+  INSTALL include/linux/isdn (1 file)
+  INSTALL include/linux/mmc (3 files)
+  INSTALL include/linux/netfilter (88 files)
+  INSTALL include/linux/netfilter/ipset (4 files)
+  INSTALL include/linux/netfilter_arp (2 files)
+  INSTALL include/linux/netfilter_bridge (17 files)
+  INSTALL include/linux/netfilter_ipv4 (10 files)
+  INSTALL include/linux/netfilter_ipv6 (12 files)
+  INSTALL include/linux/nfc (2 files)
+  INSTALL include/linux/nfsd (5 files)
+  INSTALL include/linux/raid (2 files)
+  INSTALL include/linux/sched (1 file)
+  INSTALL include/linux/spi (1 file)
+  INSTALL include/linux/sunrpc (1 file)
+  INSTALL include/linux/tc_act (15 files)
+  INSTALL include/linux/tc_ematch (4 files)
+  INSTALL include/linux/usb (17 files)
+  INSTALL include/linux/wimax (1 file)
+  INSTALL include/media (34 files)
+  INSTALL include/misc (1 file)
+  INSTALL include/mtd (5 files)
+  INSTALL include/rdma (20 files)
+  INSTALL include/rdma/hfi (2 files)
+  INSTALL include/scsi (6 files)
+  INSTALL include/scsi/fc (4 files)
+  INSTALL include/scsi/ufs (2 files)
+  INSTALL include/sound (15 files)
+  INSTALL include/video (5 files)
+  INSTALL include/xen (4 files)
+  INSTALL include/asm (36 files)
+  INSTALL techpack/audio/include/linux (19 files)
+  INSTALL techpack/audio/include/linux/mfd (0 file)
+  INSTALL techpack/audio/include/linux/mfd/wcd9xxx (2 files)
+  INSTALL techpack/audio/include/sound (7 files)
+make[1]: Leaving directory '/home/runner/work/Erabous_Kernel/Erabous_Kernel/out'
+grep: .config: No such file or directory
+grep: .config: No such file or directory
+grep: .config: No such file or directory
+grep: .config: No such file or directory
+grep: .config: No such file or directory
+grep: .config: No such file or directory
+grep: .config: No such file or directory
+grep: .config: No such file or directory
+grep: .config: No such file or directory
+grep: .config: No such file or directory
+  CHK     include/generated/uapi/linux/version.h
+  UPD     include/generated/uapi/linux/version.h
+  HOSTCC  scripts/basic/fixdep
+  WRAP    arch/arm64/include/generated/uapi/asm/errno.h
+  WRAP    arch/arm64/include/generated/uapi/asm/ioctl.h
+  WRAP    arch/arm64/include/generated/uapi/asm/ioctls.h
+  WRAP    arch/arm64/include/generated/uapi/asm/ipcbuf.h
+  WRAP    arch/arm64/include/generated/uapi/asm/kvm_para.h
+  WRAP    arch/arm64/include/generated/uapi/asm/mman.h
+  WRAP    arch/arm64/include/generated/uapi/asm/msgbuf.h
+  WRAP    arch/arm64/include/generated/uapi/asm/poll.h
+  WRAP    arch/arm64/include/generated/uapi/asm/resource.h
+  WRAP    arch/arm64/include/generated/uapi/asm/sembuf.h
+  WRAP    arch/arm64/include/generated/uapi/asm/shmbuf.h
+  WRAP    arch/arm64/include/generated/uapi/asm/socket.h
+  WRAP    arch/arm64/include/generated/uapi/asm/sockios.h
+  WRAP    arch/arm64/include/generated/uapi/asm/swab.h
+  WRAP    arch/arm64/include/generated/uapi/asm/termbits.h
+  WRAP    arch/arm64/include/generated/uapi/asm/termios.h
+  WRAP    arch/arm64/include/generated/uapi/asm/types.h
+  HOSTCC  scripts/unifdef
+  INSTALL include/asm-generic (37 files)
+  INSTALL include/drm (27 files)
+  INSTALL include/linux (538 files)
+  INSTALL include/linux/android (2 files)
+  INSTALL include/linux/byteorder (2 files)
+  INSTALL include/linux/caif (2 files)
+  INSTALL include/linux/can (6 files)
+  INSTALL include/linux/cifs (1 file)
+  INSTALL include/linux/dvb (8 files)
+  INSTALL include/linux/genwqe (1 file)
+  INSTALL include/linux/hdlc (1 file)
+  INSTALL include/linux/hsi (2 files)
+  INSTALL include/linux/iio (2 files)
+  INSTALL include/linux/isdn (1 file)
+  INSTALL include/linux/mmc (3 files)
+  INSTALL include/linux/netfilter (88 files)
+  INSTALL include/linux/netfilter/ipset (4 files)
+  INSTALL include/linux/netfilter_arp (2 files)
+  INSTALL include/linux/netfilter_bridge (17 files)
+  INSTALL include/linux/netfilter_ipv4 (10 files)
+  INSTALL include/linux/netfilter_ipv6 (12 files)
+  INSTALL include/linux/nfc (2 files)
+  INSTALL include/linux/nfsd (5 files)
+  INSTALL include/linux/raid (2 files)
+  INSTALL include/linux/sched (1 file)
+  INSTALL include/linux/spi (1 file)
+  INSTALL include/linux/sunrpc (1 file)
+  INSTALL include/linux/tc_act (15 files)
+  INSTALL include/linux/tc_ematch (4 files)
+  INSTALL include/linux/usb (17 files)
+  INSTALL include/linux/wimax (1 file)
+  INSTALL include/media (34 files)
+  INSTALL include/misc (1 file)
+  INSTALL include/mtd (5 files)
+  INSTALL include/rdma (20 files)
+  INSTALL include/rdma/hfi (2 files)
+  INSTALL include/scsi (6 files)
+  INSTALL include/scsi/fc (4 files)
+  INSTALL include/scsi/ufs (2 files)
+  INSTALL include/sound (15 files)
+  INSTALL include/video (5 files)
+  INSTALL include/xen (4 files)
+  INSTALL include/asm (36 files)
+  INSTALL techpack/audio/include/linux (19 files)
+  INSTALL techpack/audio/include/linux/mfd (0 file)
+  INSTALL techpack/audio/include/linux/mfd/wcd9xxx (2 files)
+  INSTALL techpack/audio/include/sound (7 files)
+make[1]: Entering directory '/home/runner/work/Erabous_Kernel/Erabous_Kernel/out'
+  HOSTCC  scripts/basic/fixdep
+  GEN     ./Makefile
+  HOSTCC  scripts/kconfig/conf.o
+  HOSTCC  scripts/kconfig/zconf.tab.o
+  HOSTLD  scripts/kconfig/conf
+scripts/kconfig/conf  --silentoldconfig Kconfig
+  CHK     include/config/kernel.release
+  UPD     include/config/kernel.release
+  GEN     ./Makefile
+  CHK     include/generated/uapi/linux/version.h
+  CHK     include/generated/utsrelease.h
+  UPD     include/generated/utsrelease.h
+  HOSTCC  scripts/basic/fixdep
+  HOSTCC  scripts/basic/bin2c
+  Using .. as source for kernel
+  WRAP    arch/arm64/include/generated/asm/bugs.h
+  WRAP    arch/arm64/include/generated/asm/delay.h
+  WRAP    arch/arm64/include/generated/asm/clkdev.h
+  WRAP    arch/arm64/include/generated/asm/div64.h
+  WRAP    arch/arm64/include/generated/asm/dma.h
+  WRAP    arch/arm64/include/generated/asm/dma-contiguous.h
+  WRAP    arch/arm64/include/generated/asm/early_ioremap.h
+  WRAP    arch/arm64/include/generated/asm/emergency-restart.h
+  WRAP    arch/arm64/include/generated/asm/hw_irq.h
+  WRAP    arch/arm64/include/generated/asm/irq_regs.h
+  WRAP    arch/arm64/include/generated/asm/kdebug.h
+  WRAP    arch/arm64/include/generated/asm/kmap_types.h
+  WRAP    arch/arm64/include/generated/asm/local.h
+  WRAP    arch/arm64/include/generated/asm/local64.h
+  WRAP    arch/arm64/include/generated/asm/mcs_spinlock.h
+  WRAP    arch/arm64/include/generated/asm/mm-arch-hooks.h
+  WRAP    arch/arm64/include/generated/asm/msi.h
+  WRAP    arch/arm64/include/generated/asm/preempt.h
+  WRAP    arch/arm64/include/generated/asm/qrwlock.h
+  WRAP    arch/arm64/include/generated/asm/rwsem.h
+  WRAP    arch/arm64/include/generated/asm/segment.h
+  WRAP    arch/arm64/include/generated/asm/serial.h
+  WRAP    arch/arm64/include/generated/asm/set_memory.h
+  WRAP    arch/arm64/include/generated/asm/sizes.h
+  WRAP    arch/arm64/include/generated/asm/switch_to.h
+  WRAP    arch/arm64/include/generated/asm/trace_clock.h
+  WRAP    arch/arm64/include/generated/asm/unaligned.h
+  WRAP    arch/arm64/include/generated/asm/user.h
+  WRAP    arch/arm64/include/generated/asm/vga.h
+  WRAP    arch/arm64/include/generated/asm/xor.h
+  LDS     scripts/module-lto.lds
+  HOSTCC  scripts/dtc/dtc.o
+  CC      scripts/mod/empty.o
+  HOSTCC  scripts/dtc/flattree.o
+  HOSTCC  scripts/dtc/fstree.o
+  HOSTCC  scripts/dtc/data.o
+  HOSTCC  scripts/mod/mk_elfconfig
+  HOSTCC  scripts/kallsyms
+  HOSTCC  scripts/dtc/livetree.o
+  HOSTCC  scripts/dtc/treesource.o
+  HOSTCC  scripts/selinux/genheaders/genheaders
+  HOSTCC  scripts/dtc/srcpos.o
+  CC      scripts/mod/devicetable-offsets.s
+  MKELF   scripts/mod/elfconfig.h
+  CHK     scripts/mod/devicetable-offsets.h
+  UPD     scripts/mod/devicetable-offsets.h
+  HOSTCC  scripts/mod/sumversion.o
+  HOSTCC  scripts/dtc/checks.o
+  HOSTCC  scripts/mod/modpost.o
+  HOSTCC  scripts/dtc/util.o
+  SHIPPED scripts/dtc/dtc-lexer.lex.c
+  SHIPPED scripts/dtc/dtc-parser.tab.h
+  SHIPPED scripts/dtc/dtc-parser.tab.c
+  HOSTCC  scripts/dtc/dtc-lexer.lex.o
+  HOSTCC  scripts/selinux/mdp/mdp
+  HOSTCC  scripts/mod/file2alias.o
+  HOSTLD  scripts/mod/modpost
+  HOSTCC  scripts/pnmtologo
+  HOSTCC  scripts/conmakehash
+-- MDIR: /home/runner/work/Erabous_Kernel/Erabous_Kernel/KernelSU/kernel
+  HOSTCC  scripts/dtc/dtc-parser.tab.o
+  HOSTCC  scripts/sortextable
+  CHK     include/generated/timeconst.h
+  CC      kernel/bounds.s
+  UPD     include/generated/timeconst.h
+  HOSTCC  scripts/asn1_compiler
+  CHK     include/generated/bounds.h
+  UPD     include/generated/bounds.h
+  CC      arch/arm64/kernel/asm-offsets.s
+  HOSTLD  scripts/dtc/dtc
+  HOSTCC  scripts/extract-cert
+  CHK     include/generated/asm-offsets.h
+  UPD     include/generated/asm-offsets.h
+  CALL    ../scripts/checksyscalls.sh
+  LDS     arch/arm64/kernel/vdso/vdso.lds
+  VDSOA   arch/arm64/kernel/vdso/gettimeofday.o
+  VDSOA   arch/arm64/kernel/vdso/note.o
+  VDSOA   arch/arm64/kernel/vdso/sigreturn.o
+  LD      arch/arm64/kernel/vdso/vdso.so.dbg
+  VDSOSYM include/generated/vdso-offsets.h
+  CC      init/main.o
+  HOSTCC  usr/gen_init_cpio
+  CHK     include/generated/compile.h
+  UPD     include/generated/compile.h
+  CC      init/do_mounts.o
+  GEN     usr/initramfs_data.cpio
+  CC      arch/arm64/mm/dma-mapping.o
+  AS      usr/initramfs_data.o
+  CC      arch/arm64/kernel/debug-monitors.o
+  AR      usr/built-in.a
+  CC      init/do_mounts_rd.o
+  CC      init/do_mounts_initrd.o
+  AS      arch/arm64/kernel/entry.o
+  CC      arch/arm64/kernel/irq.o
+  CC      arch/arm64/mm/extable.o
+  CC      arch/arm64/net/bpf_jit_comp.o
+  CC      init/do_mounts_dm.o
+  CC      arch/arm64/mm/fault.o
+  CC      arch/arm64/kernel/fpsimd.o
+  AS      arch/arm64/kernel/entry-fpsimd.o
+  CC      arch/arm64/mm/init.o
+  AR      arch/arm64/net/built-in.a
+  CC      arch/arm64/kernel/process.o
+  CC      init/noinitramfs.o
+  CC      init/initramfs.o
+  CC      arch/arm64/crypto/sha1-ce-glue.o
+  AS      arch/arm64/mm/cache.o
+  CC      arch/arm64/mm/copypage.o
+  CC      arch/arm64/kernel/ptrace.o
+  AS      arch/arm64/crypto/sha1-ce-core.o
+  CC      arch/arm64/crypto/sha2-ce-glue.o
+  CC      arch/arm64/mm/flush.o
+  CC      init/calibrate.o
+  CC      arch/arm64/mm/ioremap.o
+  CC      init/init_task.o
+  CC      kernel/fork.o
+  CC      arch/arm64/mm/mmap.o
+  AS      arch/arm64/crypto/sha2-ce-core.o
+  CC      arch/arm64/crypto/ghash-ce-glue.o
+  CC      arch/arm64/mm/pgd.o
+  CC      arch/arm64/kernel/setup.o
+  CC      arch/arm64/mm/mmu.o
+  CC      init/version.o
+  AS      arch/arm64/crypto/ghash-ce-core.o
+  AR      init/mounts.o
+  AS      arch/arm64/crypto/aes-ce-core.o
+  AR      init/built-in.a
+  CC      arch/arm64/crypto/aes-ce-glue.o
+  CC      kernel/exec_domain.o
+  CC      arch/arm64/kernel/signal.o
+  CC      arch/arm64/crypto/aes-ce-ccm-glue.o
+  CC      arch/arm64/mm/context.o
+  CC      kernel/panic.o
+  AS      arch/arm64/mm/proc.o
+  CC      arch/arm64/mm/pageattr.o
+  CC      certs/system_keyring.o
+  AS      arch/arm64/crypto/aes-ce-ccm-core.o
+  AR      arch/arm64/mm/built-in.a
+  EXTRACT_CERTS   
+  AS      certs/system_certificates.o
+  CC      arch/arm64/crypto/aes-glue-ce.o
+  AR      certs/built-in.a
+  CC      mm/filemap.o
+  CC      arch/arm64/kernel/sys.o
+  CC      fs/open.o
+  AS      arch/arm64/crypto/aes-ce.o
+  CC      kernel/cpu.o
+  CC      arch/arm64/crypto/aes-glue-neon.o
+  AS      arch/arm64/crypto/aes-neon.o
+  CC      arch/arm64/crypto/sha256-glue.o
+  CC      arch/arm64/kernel/stacktrace.o
+  CC      fs/read_write.o
+  CC      mm/mempool.o
+  CC      arch/arm64/kernel/time.o
+  SHIPPED arch/arm64/crypto/sha256-core.S
+  AS      arch/arm64/crypto/aes-cipher-core.o
+  CC      kernel/exit.o
+  CC      arch/arm64/crypto/aes-cipher-glue.o
+  CC      arch/arm64/kernel/traps.o
+  AR      arch/arm64/crypto/sha1-ce.o
+  AR      arch/arm64/crypto/sha2-ce.o
+  CC      mm/oom_kill.o
+  AR      arch/arm64/crypto/ghash-ce.o
+  AR      arch/arm64/crypto/aes-ce-cipher.o
+-- SukiSU version: 35204 [v3.0.1-c776d8ab@izuna]
+-- KERNEL_VERSION: 4.14
+-- KERNEL_TYPE: Non-GKI
+-- SukiSU: using SUSFS_INLINE_HOOK
+-- KPM is disabled
+  AR      arch/arm64/crypto/aes-ce-ccm.o
+-- KernelSU Manager package name: com.sukisu.nova
+-- KernelSU Manager signature size: 0x35c
+-- KernelSU Manager signature hash: 947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef
+  AR      arch/arm64/crypto/aes-ce-blk.o
+-- KernelSU/compat: iterate_dir found!
+  AR      arch/arm64/crypto/aes-neon-blk.o
+-- KernelSU/compat: f_op->read_iter found!
+
+-- SUSFS_VERSION: v2.4.0
+  AS      arch/arm64/crypto/sha256-core.o
+  AR      arch/arm64/crypto/aes-arm64.o
+  AR      arch/arm64/crypto/sha256-arm64.o
+  CC      fs/file_table.o
+  AR      arch/arm64/crypto/built-in.a
+  CC      ipc/compat.o
+  CC      kernel/softirq.o
+  CC      fs/super.o
+  CC      arch/arm64/kernel/io.o
+  CC      arch/arm64/kernel/vdso.o
+  CC      mm/maccess.o
+  AS      arch/arm64/kernel/hyp-stub.o
+  CC      kernel/resource.o
+  CC      ipc/util.o
+  CC      arch/arm64/kernel/psci.o
+  CC      mm/page_alloc.o
+  CC      fs/char_dev.o
+  CC      kernel/sysctl.o
+  CC      ipc/msgutil.o
+  CC      arch/arm64/kernel/cpu_ops.o
+  CC      security/keys/gc.o
+  CC      ipc/msg.o
+  CC      security/keys/key.o
+  CC      fs/stat.o
+  CC      arch/arm64/kernel/insn.o
+  CC      security/keys/keyring.o
+  CC      ipc/sem.o
+  CC      security/keys/keyctl.o
+  CC      fs/exec.o
+  CC      mm/page-writeback.o
+  CC      kernel/sysctl_binary.o
+  CC      arch/arm64/kernel/return_address.o
+  CC      security/keys/permission.o
+  CC      arch/arm64/kernel/cpuinfo.o
+  CC      ipc/shm.o
+  CC      security/keys/process_keys.o
+  CC      kernel/capability.o
+  CC      security/keys/request_key.o
+  CC      fs/pipe.o
+  CC      arch/arm64/kernel/cpu_errata.o
+  CC      security/keys/request_key_auth.o
+  CC      mm/readahead.o
+  CC      security/keys/user_defined.o
+  CC      ipc/syscall.o
+  CC      arch/arm64/kernel/cpufeature.o
+  CC      kernel/ptrace.o
+  CC      security/keys/compat.o
+  CC      fs/namei.o
+  CC      ipc/ipc_sysctl.o
+  CC      security/keys/proc.o
+  CC      mm/swap.o
+  CC      arch/arm64/kernel/alternative.o
+  CC      ipc/mqueue.o
+  CC      kernel/user.o
+  CC      security/keys/sysctl.o
+  AR      security/keys/built-in.a
+  GEN     security/selinux/flask.h security/selinux/av_permissions.h
+  CC      security/selinux/avc.o
+  CC      kernel/signal.o
+  CC      arch/arm64/kernel/cacheinfo.o
+  CC      arch/arm64/kernel/smp.o
+  CC      mm/truncate.o
+  CC      fs/fcntl.o
+  CC      ipc/namespace.o
+  CC      ipc/mq_sysctl.o
+  CC      arch/arm64/kernel/smp_spin_table.o
+  CC      mm/vmscan.o
+  CC      kernel/sys.o
+  AR      ipc/built-in.a
+  CC      security/selinux/hooks.o
+  CC      fs/ioctl.o
+  CC      crypto/api.o
+  CC      arch/arm64/kernel/topology.o
+  AS      arch/arm64/kernel/smccc-call.o
+  CC      crypto/cipher.o
+  CC      arch/arm64/kernel/sys32.o
+  CC      kernel/umh.o
+  CC      fs/readdir.o
+  CC      security/selinux/selinuxfs.o
+  CC      mm/shmem.o
+  CC      crypto/compress.o
+  CC      kernel/workqueue.o
+  AS      arch/arm64/kernel/kuser32.o
+  CC      arch/arm64/kernel/signal32.o
+  CC      fs/select.o
+  CC      crypto/memneq.o
+  CC      security/selinux/netlink.o
+  CC      mm/util.o
+  CC      arch/arm64/kernel/sys_compat.o
+  CC      kernel/pid.o
+  CC      fs/dcache.o
+  CC      crypto/crypto_wq.o
+  CC      security/selinux/nlmsgtab.o
+  AS      arch/arm64/kernel/entry32.o
+  CC      mm/mmzone.o
+  CC      arch/arm64/kernel/arm64ksyms.o
+  CC      kernel/task_work.o
+  CC      mm/vmstat.o
+  CC      crypto/algapi.o
+  CC      kernel/extable.o
+  CC      arch/arm64/kernel/module.o
+  CC      fs/inode.o
+  CC      arch/arm64/kernel/module-plts.o
+  CC      security/selinux/netif.o
+  CC      arch/arm64/kernel/perf_regs.o
+  CC      mm/backing-dev.o
+  CC      crypto/scatterwalk.o
+  CC      kernel/params.o
+  CC      fs/attr.o
+  CC      arch/arm64/kernel/perf_callchain.o
+  CC      fs/bad_inode.o
+  CC      crypto/proc.o
+  CC      mm/mm_init.o
+  CC      fs/file.o
+  CC      kernel/kthread.o
+  CC      security/selinux/netnode.o
+  CC      kernel/sys_ni.o
+  CC      arch/arm64/kernel/perf_event.o
+  CC      kernel/nsproxy.o
+  CC      crypto/aead.o
+  CC      mm/mmu_context.o
+  CC      mm/percpu.o
+  CC      kernel/notifier.o
+  CC      fs/filesystems.o
+  CC      kernel/ksysfs.o
+  CC      kernel/cred.o
+  CC      security/selinux/netport.o
+  CC      arch/arm64/kernel/hw_breakpoint.o
+  CC      fs/namespace.o
+  CC      crypto/ablkcipher.o
+  CC      mm/slab_common.o
+  AS      arch/arm64/kernel/sleep.o
+  CC      kernel/reboot.o
+  CC      arch/arm64/kernel/suspend.o
+  CC      security/selinux/ss/ebitmap.o
+  CC      crypto/blkcipher.o
+  CC      arch/arm64/kernel/cpuidle.o
+  CC      fs/seq_file.o
+  CC      kernel/async.o
+  CC      fs/xattr.o
+  CC      arch/arm64/kernel/jump_label.o
+  CC      arch/arm64/kernel/armv8_deprecated.o
+  CC      kernel/range.o
+  CC      kernel/smpboot.o
+  CC      crypto/skcipher.o
+  CC      security/selinux/ss/hashtab.o
+  CC      mm/compaction.o
+  CC      security/selinux/ss/symtab.o
+  CC      security/selinux/ss/sidtab.o
+  CC      kernel/ucount.o
+  CC      fs/libfs.o
+  CC      arch/arm64/kernel/kaslr.o
+  CC      kernel/kmod.o
+  CC      arch/arm64/kernel/probes/uprobes.o
+  CC      arch/arm64/kernel/probes/decode-insn.o
+  CC      crypto/seqiv.o
+  CC      mm/vmacache.o
+  CC      fs/fs-writeback.o
+  CC      kernel/groups.o
+  CC      arch/arm64/kernel/probes/simulate-insn.o
+  CC      mm/swap_slots.o
+  CC      security/selinux/ss/avtab.o
+  AR      arch/arm64/kernel/probes/built-in.a
+  OBJCOPY arch/arm64/kernel/vdso/vdso.so
+  CC      crypto/echainiv.o
+  AS      arch/arm64/kernel/vdso/vdso.o
+  AR      arch/arm64/kernel/vdso/built-in.a
+  AS      arch/arm64/kernel/head.o
+  LDS     arch/arm64/kernel/vmlinux.lds
+  AR      arch/arm64/kernel/built-in.a
+  CC      block/bio.o
+  CC      mm/interval_tree.o
+  CC      crypto/ahash.o
+  CC      kernel/bpf/core.o
+  CC      security/selinux/ss/policydb.o
+  CC      mm/list_lru.o
+  CC      fs/pnode.o
+  CC      fs/splice.o
+  CC      mm/workingset.o
+  CC      crypto/shash.o
+  CC      block/elevator.o
+  CC      kernel/bpf/syscall.o
+  CC      mm/debug.o
+  CC      security/selinux/ss/services.o
+  CC      block/blk-core.o
+  CC      fs/sync.o
+  CC      crypto/akcipher.o
+  CC      kernel/bpf/verifier.o
+  CC      mm/gup.o
+  CC      fs/utimes.o
+  CC      crypto/kpp.o
+  CC      security/selinux/ss/conditional.o
+  ASN.1   crypto/rsapubkey-asn1.c
+  ASN.1   crypto/rsaprivkey-asn1.c
+  CC      crypto/rsa.o
+  CC      block/blk-tag.o
+  CC      mm/highmem.o
+  CC      fs/stack.o
+  CC      fs/fs_struct.o
+  CC      crypto/rsa_helper.o
+  CC      crypto/rsa-pkcs1pad.o
+  CC      fs/statfs.o
+  CC      block/blk-sysfs.o
+  CC      security/selinux/ss/mls.o
+  CC      fs/fs_pin.o
+  CC      mm/memory.o
+  CC      crypto/acompress.o
+  CC      fs/nsfs.o
+  CC      block/blk-flush.o
+  CC      fs/susfs.o
+  CC      security/selinux/ss/status.o
+  CC      kernel/bpf/inode.o
+  CC      block/blk-settings.o
+  CC      crypto/scompress.o
+  CC      mm/mincore.o
+  CC      kernel/bpf/helpers.o
+  CC      block/blk-ioc.o
+  CC      mm/mlock.o
+  CC      crypto/algboss.o
+  AR      security/selinux/selinux.o
+  AR      security/selinux/built-in.a
+  CC      security/commoncap.o
+  CC      block/blk-map.o
+  CC      crypto/testmgr.o
+  CC      kernel/bpf/tnum.o
+  CC      kernel/bpf/bpf_iter.o
+  CC      security/min_addr.o
+  CC      mm/mmap.o
+  CC      security/security.o
+  CC      block/blk-exec.o
+  CC      crypto/cmac.o
+  CC      fs/buffer.o
+  CC      kernel/bpf/map_iter.o
+  CC      security/lsm_audit.o
+  CC      block/blk-merge.o
+  CC      crypto/hmac.o
+  CC      mm/mmu_gather.o
+  CC      kernel/bpf/task_iter.o
+  CC      fs/block_dev.o
+  CC      block/blk-softirq.o
+  CC      mm/mprotect.o
+  CC      crypto/xcbc.o
+  CC      security/device_cgroup.o
+  AR      security/built-in.a
+  CC      block/blk-timeout.o
+  CC      kernel/bpf/prog_iter.o
+  CC      crypto/crypto_null.o
+  CC      fs/direct-io.o
+  CC      drivers/amba/bus.o
+  CC      mm/mremap.o
+  CC      block/blk-lib.o
+  AR      drivers/amba/built-in.a
+  CC      drivers/android/binderfs.o
+  CC      crypto/md5.o
+  CC      kernel/bpf/hashtab.o
+  CC      mm/msync.o
+  CC      fs/mpage.o
+  CC      drivers/android/binder.o
+  CC      block/blk-mq.o
+  CC      crypto/sha1_generic.o
+  CC      mm/page_vma_mapped.o
+  CC      kernel/bpf/arraymap.o
+  CC      fs/proc_namespace.o
+  CC      crypto/sha256_generic.o
+  CC      block/blk-mq-tag.o
+  CC      fs/configfs/inode.o
+  CC      mm/pagewalk.o
+  CC      crypto/sha512_generic.o
+  CC      fs/configfs/file.o
+  CC      block/blk-stat.o
+  CC      fs/configfs/dir.o
+  CC      kernel/bpf/percpu_freelist.o
+  CC      mm/pgtable-generic.o
+  CC      kernel/bpf/bpf_lru_list.o
+  CC      drivers/android/binder_alloc.o
+  CC      kernel/bpf/lpm_trie.o
+  CC      fs/configfs/symlink.o
+  CC      crypto/gf128mul.o
+  CC      fs/configfs/mount.o
+  AR      drivers/android/built-in.a
+  AR      drivers/auxdisplay/built-in.a
+  CC      crypto/ecb.o
+  CC      drivers/base/component.o
+  CC      block/blk-mq-sysfs.o
+  CC      mm/rmap.o
+  CC      fs/configfs/item.o
+  AR      fs/configfs/configfs.o
+  AR      fs/configfs/built-in.a
+  CC      fs/crypto/crypto.o
+  CC      drivers/base/core.o
+  CC      kernel/bpf/map_in_map.o
+  CC      block/blk-mq-cpumap.o
+  CC      crypto/cbc.o
+  CC      kernel/bpf/local_storage.o
+  CC      mm/vmalloc.o
+  CC      mm/process_vm_access.o
+  CC      fs/crypto/fname.o
+  CC      drivers/base/bus.o
+  CC      fs/crypto/hkdf.o
+  CC      crypto/cts.o
+  CC      block/blk-mq-sched.o
+  CC      mm/showmem.o
+  CC      fs/crypto/hooks.o
+  CC      drivers/base/dd.o
+  CC      mm/vmpressure.o
+  CC      fs/crypto/keyring.o
+  CC      kernel/bpf/queue_stack_maps.o
+  CC      fs/crypto/keysetup.o
+  CC      block/ioctl.o
+  CC      kernel/bpf/ringbuf.o
+  CC      crypto/xts.o
+  CC      fs/crypto/keysetup_v1.o
+  CC      drivers/base/syscore.o
+  CC      mm/init-mm.o
+  CC      mm/nobootmem.o
+  CC      block/genhd.o
+  CC      mm/fadvise.o
+  CC      crypto/ctr.o
+  CC      fs/crypto/policy.o
+  CC      kernel/bpf/bpf_local_storage.o
+  CC      drivers/base/driver.o
+  CC      fs/crypto/bio.o
+  CC      crypto/gcm.o
+  CC      mm/madvise.o
+  CC      fs/crypto/inline_crypt.o
+  CC      drivers/base/class.o
+  CC      block/partition-generic.o
+  CC      mm/memblock.o
+  CC      crypto/chacha20poly1305.o
+  CC      drivers/base/platform.o
+  CC      kernel/bpf/bpf_task_storage.o
+  AR      fs/crypto/fscrypto.o
+  AR      fs/crypto/built-in.a
+  CC      block/ioprio.o
+  CC      fs/devpts/inode.o
+  CC      crypto/cryptd.o
+  CC      drivers/base/cpu.o
+  CC      mm/page_io.o
+  AR      fs/devpts/devpts.o
+  AR      fs/devpts/built-in.a
+  CC      drivers/base/firmware.o
+  CC      kernel/bpf/disasm.o
+  CC      fs/ecryptfs/dentry.o
+  CC      crypto/des_generic.o
+  CC      kernel/bpf/trampoline.o
+  CC      block/badblocks.o
+  CC      crypto/twofish_generic.o
+  CC      drivers/base/init.o
+  CC      mm/swap_state.o
+  CC      crypto/twofish_common.o
+  CC      block/partitions/check.o
+  CC      fs/ecryptfs/file.o
+  CC      crypto/aes_generic.o
+  CC      drivers/base/map.o
+  CC      kernel/bpf/btf.o
+  CC      drivers/base/devres.o
+  CC      crypto/arc4.o
+  CC      block/partitions/msdos.o
+  CC      mm/swapfile.o
+  CC      fs/ecryptfs/inode.o
+  CC      crypto/chacha_generic.o
+  CC      drivers/base/attribute_container.o
+  CC      block/partitions/efi.o
+  CC      drivers/base/transport_class.o
+  CC      fs/ecryptfs/main.o
+  CC      mm/swap_ratio.o
+  CC      crypto/poly1305_generic.o
+  CC      kernel/bpf/dispatcher.o
+  AR      block/partitions/built-in.a
+  CC      block/scsi_ioctl.o
+  CC      drivers/base/topology.o
+  CC      fs/ecryptfs/super.o
+  CC      block/bsg.o
+  CC      crypto/deflate.o
+  CC      mm/dmapool.o
+  CC      kernel/bpf/devmap.o
+  CC      drivers/base/container.o
+  CC      crypto/crc32c_generic.o
+  CC      mm/sparse.o
+  CC      mm/sparse-vmemmap.o
+  CC      drivers/base/property.o
+  CC      fs/ecryptfs/mmap.o
+  CC      crypto/crc32_generic.o
+  CC      kernel/bpf/cpumap.o
+  CC      mm/slub.o
+  CC      block/blk-cgroup.o
+  CC      crypto/authenc.o
+  CC      drivers/base/cacheinfo.o
+  CC      kernel/bpf/offload.o
+  CC      fs/ecryptfs/read_write.o
+  CC      block/noop-iosched.o
+  CC      mm/migrate.o
+  CC      crypto/authencesn.o
+  CC      drivers/base/devtmpfs.o
+  CC      fs/ecryptfs/crypto.o
+  CC      block/deadline-iosched.o
+  CC      kernel/bpf/net_namespace.o
+  CC      block/cfq-iosched.o
+  CC      crypto/lz4.o
+  CC      drivers/base/dma-contiguous.o
+  CC      crypto/lz4kd.o
+  CC      mm/page_counter.o
+  CC      mm/memcontrol.o
+  CC      crypto/lz4hc.o
+  CC      fs/ecryptfs/keystore.o
+  CC      crypto/rng.o
+  CC      kernel/bpf/stackmap.o
+  CC      drivers/base/power/sysfs.o
+  CC      drivers/base/power/generic_ops.o
+  CC      crypto/ansi_cprng.o
+  CC      block/compat_ioctl.o
+  CC      kernel/bpf/cgroup.o
+  CC      fs/ecryptfs/kthread.o
+  CC      crypto/drbg.o
+  CC      drivers/base/power/common.o
+  CC      mm/swap_cgroup.o
+  CC      kernel/bpf/reuseport_array.o
+  CC      fs/ecryptfs/debug.o
+  CC      block/blk-wbt.o
+  CC      drivers/base/power/qos.o
+  CC      crypto/jitterentropy.o
+  CC      mm/page_isolation.o
+  CC      crypto/jitterentropy-kcapi.o
+  CC      fs/ecryptfs/messaging.o
+  CC      block/keyslot-manager.o
+  CC      kernel/bpf/bpf_struct_ops.o
+  CC      crypto/ghash-generic.o
+  CC      drivers/base/power/runtime.o
+  CC      mm/zsmalloc.o
+  CC      block/bio-crypt-ctx.o
+  CC      fs/ecryptfs/miscdev.o
+  CC      drivers/base/power/wakeirq.o
+  CC      crypto/ecc.o
+  AR      kernel/bpf/built-in.a
+  CC      kernel/cgroup/cgroup.o
+  CC      crypto/ecdh.o
+  CC      mm/early_ioremap.o
+  CC      block/blk-crypto.o
+  AR      fs/ecryptfs/ecryptfs.o
+  AR      fs/ecryptfs/built-in.a
+  CC      fs/erofs/super.o
+  CC      mm/cma.o
+  CC      drivers/base/power/main.o
+  CC      crypto/ecdh_helper.o
+  CC      crypto/asymmetric_keys/asymmetric_type.o
+  CC      block/blk-crypto-fallback.o
+  CC      crypto/asymmetric_keys/restrict.o
+  CC      mm/userfaultfd.o
+  CC      fs/erofs/inode.o
+  CC      crypto/asymmetric_keys/signature.o
+  CC      drivers/base/power/wakeup.o
+  CC      crypto/asymmetric_keys/public_key.o
+  CC      fs/erofs/data.o
+  AR      block/built-in.a
+  CC      drivers/block/brd.o
+  CC      mm/frame_vector.o
+  ASN.1   crypto/asymmetric_keys/x509-asn1.c
+  ASN.1   crypto/asymmetric_keys/x509_akid-asn1.c
+  CC      crypto/asymmetric_keys/x509_public_key.o
+  CC      fs/erofs/namei.o
+  CC      mm/usercopy.o
+  ASN.1   crypto/asymmetric_keys/pkcs7-asn1.c
+  CC      crypto/asymmetric_keys/pkcs7_trust.o
+  CC      fs/erofs/dir.o
+  CC      crypto/asymmetric_keys/pkcs7_verify.o
+  AR      mm/built-in.a
+  CC      kernel/events/core.o
+  CC      drivers/block/loop.o
+  CC      fs/erofs/utils.o
+  AR      crypto/asymmetric_keys/asymmetric_keys.o
+  CC      crypto/asymmetric_keys/x509-asn1.o
+  CC      crypto/asymmetric_keys/x509_akid-asn1.o
+  CC      drivers/base/power/wakeup_stats.o
+  CC      crypto/asymmetric_keys/x509_cert_parser.o
+  CC      fs/erofs/pcpubuf.o
+  CC      crypto/asymmetric_keys/pkcs7-asn1.o
+  CC      drivers/base/power/wakelock_blocker.o
+  CC      crypto/asymmetric_keys/pkcs7_parser.o
+  CC      kernel/cgroup/namespace.o
+  AR      crypto/asymmetric_keys/x509_key_parser.o
+  AR      crypto/asymmetric_keys/pkcs7_message.o
+  CC      fs/erofs/xattr.o
+  AR      crypto/asymmetric_keys/built-in.a
+  CC      crypto/hash_info.o
+  CC      crypto/simd.o
+  CC      kernel/cgroup/cgroup-v1.o
+  CC      drivers/block/zram/zcomp.o
+  CC      fs/erofs/decompressor.o
+In file included from ../drivers/base/power/wakelock_blocker.c:30:
+../include/linux/pm_wakeup.h:26:3: error: "please don't include this file directly"
+   26 | # error "please don't include this file directly"
+      |   ^
+../include/linux/pm_wakeup.h:87:12: error: incomplete definition of type 'struct device'
+   87 |         return dev->power.can_wakeup;
+      |                ~~~^
+../include/linux/ioport.h:245:8: note: forward declaration of 'struct device'
+  245 | struct device;
+      |        ^
+In file included from ../drivers/base/power/wakelock_blocker.c:30:
+../include/linux/pm_wakeup.h:92:12: error: incomplete definition of type 'struct device'
+   92 |         return dev->power.can_wakeup && !!dev->power.wakeup;
+      |                ~~~^
+../include/linux/ioport.h:245:8: note: forward declaration of 'struct device'
+  245 | struct device;
+      |        ^
+In file included from ../drivers/base/power/wakelock_blocker.c:30:
+../include/linux/pm_wakeup.h:92:39: error: incomplete definition of type 'struct device'
+   92 |         return dev->power.can_wakeup && !!dev->power.wakeup;
+      |                                           ~~~^
+../include/linux/ioport.h:245:8: note: forward declaration of 'struct device'
+  245 | struct device;
+      |        ^
+../drivers/base/power/wakelock_blocker.c:72:3: error: type specifier missing, defaults to 'int' [-Werror,-Wimplicit-int]
+   72 |                 pr_info_ratelimited("blocked wakeup source '%s'\n", name);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../include/linux/printk.h:447:2: note: expanded from macro 'pr_info_ratelimited'
+  447 |         printk_ratelimited(KERN_INFO pr_fmt(fmt), ##__VA_ARGS__)
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../include/linux/printk.h:422:9: note: expanded from macro 'printk_ratelimited'
+  422 |         static DEFINE_RATELIMIT_STATE(_rs,                              \
+      |         ~~~~~~ ^
+../drivers/base/power/wakelock_blocker.c:72:3: error: a parameter list without types is only allowed in a function definition
+../include/linux/printk.h:447:2: note: expanded from macro 'pr_info_ratelimited'
+  447 |         printk_ratelimited(KERN_INFO pr_fmt(fmt), ##__VA_ARGS__)
+      |         ^
+../include/linux/printk.h:422:32: note: expanded from macro 'printk_ratelimited'
+  422 |         static DEFINE_RATELIMIT_STATE(_rs,                              \
+      |                                       ^
+../drivers/base/power/wakelock_blocker.c:72:3: error: function declared in block scope cannot have 'static' storage class
+../include/linux/printk.h:447:2: note: expanded from macro 'pr_info_ratelimited'
+  447 |         printk_ratelimited(KERN_INFO pr_fmt(fmt), ##__VA_ARGS__)
+      |         ^
+../include/linux/printk.h:422:2: note: expanded from macro 'printk_ratelimited'
+  422 |         static DEFINE_RATELIMIT_STATE(_rs,                              \
+      |         ^
+../drivers/base/power/wakelock_blocker.c:72:3: error: implicit declaration of function '__ratelimit' [-Werror,-Wimplicit-function-declaration]
+../include/linux/printk.h:447:2: note: expanded from macro 'pr_info_ratelimited'
+  447 |         printk_ratelimited(KERN_INFO pr_fmt(fmt), ##__VA_ARGS__)
+      |         ^
+../include/linux/printk.h:426:6: note: expanded from macro 'printk_ratelimited'
+  426 |         if (__ratelimit(&_rs))                                          \
+      |             ^
+../drivers/base/power/wakelock_blocker.c:72:3: error: use of undeclared identifier '_rs'
+   72 |                 pr_info_ratelimited("blocked wakeup source '%s'\n", name);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../include/linux/printk.h:447:2: note: expanded from macro 'pr_info_ratelimited'
+  447 |         printk_ratelimited(KERN_INFO pr_fmt(fmt), ##__VA_ARGS__)
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+../include/linux/printk.h:426:19: note: expanded from macro 'printk_ratelimited'
+  426 |         if (__ratelimit(&_rs))                                          \
+      |                          ^~~
+9 errors generated.
+make[4]: *** [../scripts/Makefile.build:365: drivers/base/power/wakelock_blocker.o] Error 1
+make[3]: *** [../scripts/Makefile.build:669: drivers/base/power] Error 2
+make[2]: *** [../scripts/Makefile.build:669: drivers/base] Error 2
+make[2]: *** Waiting for unfinished jobs....
+  CC      fs/exfat/inode.o
+  CC      fs/erofs/zmap.o
+  CC      kernel/cgroup/freezer.o
+  CC      drivers/block/zram/zram_drv.o
+  AR      crypto/crypto.o
+  AR      crypto/crypto_algapi.o
+  AR      crypto/crypto_blkcipher.o
+  AR      crypto/crypto_hash.o
+  CC      fs/erofs/zdata.o
+  CC      crypto/rsapubkey-asn1.o
+  CC      crypto/rsaprivkey-asn1.o
+  CC      kernel/cgroup/legacy_freezer.o
+  AR      crypto/crypto_acompress.o
+  AR      crypto/cryptomgr.o
+  AR      crypto/jitterentropy_rng.o
+  AR      crypto/ecdh_generic.o
+  AR      fs/erofs/erofs.o
+  AR      crypto/crypto_simd.o
+  AR      crypto/rsa_generic.o
+  AR      crypto/built-in.a
+  AR      fs/erofs/built-in.a
+  AR      fs/exofs/built-in.a
+  CC      fs/exportfs/expfs.o
+  CC      kernel/cgroup/pids.o
+  CC      sound/sound_core.o
+  CC      fs/exfat/namei.o
+  AR      fs/exportfs/exportfs.o
+  AR      fs/exportfs/built-in.a
+  CC      kernel/cgroup/cpuset.o
+  CC      kernel/irq/irqdesc.o
+  CC      kernel/events/ring_buffer.o
+  AR      sound/arm/built-in.a
+  AR      sound/atmel/built-in.a
+  AR      drivers/block/zram/zram.o
+  AR      drivers/block/zram/built-in.a
+  AR      drivers/block/built-in.a
+make[1]: *** [/home/runner/work/Erabous_Kernel/Erabous_Kernel/Makefile:1330: drivers] Error 2
+make[1]: *** Waiting for unfinished jobs....
+  CC      kernel/events/callchain.o
+  CC      sound/core/sound.o
+  CC      fs/exfat/dir.o
+  CC      kernel/irq/handle.o
+  AR      kernel/livepatch/built-in.a
+  CC      kernel/events/hw_breakpoint.o
+  CC      sound/core/init.o
+  CC      fs/ext4/balloc.o
+  AR      kernel/cgroup/built-in.a
+  CC      kernel/irq/manage.o
+  AR      sound/drivers/mpu401/built-in.a
+  AR      sound/drivers/opl3/built-in.a
+  AR      sound/drivers/opl4/built-in.a
+  AR      sound/drivers/pcsp/built-in.a
+  AR      sound/drivers/vx/built-in.a
+  CC      kernel/events/uprobes.o
+  AR      sound/drivers/built-in.a
+  CC      fs/exfat/super.o
+  AR      sound/firewire/built-in.a
+  CC      sound/core/memory.o
+  CC      fs/f2fs/dir.o
+  AR      kernel/events/built-in.a
+  CC      kernel/locking/mutex.o
+  CC      kernel/irq/spurious.o
+  CC      sound/core/control.o
+  CC      fs/ext4/bitmap.o
+  CC      kernel/locking/semaphore.o
+  CC      fs/exfat/fatent.o
+  CC      kernel/locking/rwsem.o
+  CC      kernel/locking/percpu-rwsem.o
+  CC      fs/ext4/block_validity.o
+  CC      fs/f2fs/file.o
+  CC      kernel/locking/spinlock.o
+  CC      kernel/locking/osq_lock.o
+  CC      fs/exfat/cache.o
+  CC      kernel/irq/resend.o
+  CC      kernel/locking/rtmutex.o
+  CC      kernel/irq/chip.o
+  CC      kernel/locking/rwsem-xadd.o
+  CC      sound/core/misc.o
+  CC      kernel/locking/qrwlock.o
+  AR      kernel/locking/built-in.a
+  CC      fs/ext4/dir.o
+  CC      fs/exfat/nls.o
+  CC      kernel/power/qos.o
+  CC      sound/core/device.o
+  CC      kernel/irq/dummychip.o
+  CC      sound/core/info.o
+  CC      fs/f2fs/inode.o
+  CC      kernel/power/main.o
+  CC      fs/exfat/misc.o
+  CC      fs/ext4/ext4_jbd2.o
+  CC      sound/core/ctljack.o
+  CC      kernel/power/console.o
+  CC      kernel/irq/devres.o
+  CC      sound/core/jack.o
+  CC      fs/exfat/file.o
+  CC      fs/ext4/extents.o
+  CC      fs/f2fs/namei.o
+  CC      kernel/irq/autoprobe.o
+  CC      kernel/power/process.o
+  CC      sound/core/hwdep.o
+  CC      fs/exfat/balloc.o
+  CC      kernel/irq/irqdomain.o
+  CC      sound/core/timer.o
+  CC      fs/f2fs/hash.o
+  CC      kernel/power/suspend.o
+  CC      fs/ext4/extents_status.o
+  AR      fs/exfat/exfat.o
+  CC      sound/core/pcm.o
+  CC      kernel/irq/proc.o
+  AR      fs/exfat/built-in.a
+  CC      fs/fat/cache.o
+  CC      fs/f2fs/super.o
+  CC      kernel/power/autosleep.o
+  CC      fs/fat/dir.o
+  CC      sound/core/pcm_native.o
+  CC      fs/fat/fatent.o
+  CC      kernel/irq/cpuhotplug.o
+  CC      fs/ext4/file.o
+  CC      kernel/irq/pm.o
+  CC      kernel/power/wakelock.o
+  CC      fs/fat/file.o
+  CC      sound/core/pcm_lib.o
+  CC      kernel/power/poweroff.o
+  AR      kernel/power/built-in.a
+  CC      kernel/printk/printk.o
+  CC      kernel/irq/affinity.o
+  CC      fs/ext4/fsmap.o
+  CC      fs/f2fs/inline.o
+  CC      sound/core/pcm_misc.o
+  CC      fs/fat/inode.o
+  AR      kernel/irq/built-in.a
+  CC      fs/fat/misc.o
+  CC      sound/core/pcm_memory.o
+  CC      fs/fuse/dev.o
+  CC      kernel/printk/printk_safe.o
+  AR      kernel/printk/built-in.a
+  CC      kernel/rcu/update.o
+  CC      fs/f2fs/checkpoint.o
+  CC      fs/ext4/fsync.o
+  CC      fs/fat/nfs.o
+  CC      sound/core/memalloc.o
+  CC      fs/fat/namei_vfat.o
+  CC      kernel/rcu/sync.o
+  CC      fs/fat/namei_msdos.o
+  CC      kernel/rcu/srcutree.o
+  CC      fs/fuse/dir.o
+  AR      fs/fat/fat.o
+  CC      sound/core/pcm_timer.o
+  CC      kernel/rcu/tree.o
+  AR      fs/fat/vfat.o
+  AR      fs/fat/msdos.o
+  AR      fs/fat/built-in.a
+  CC      fs/incfs/data_mgmt.o
+  CC      fs/incfs/format.o
+  CC      fs/ext4/hash.o
+  CC      fs/f2fs/gc.o
+  CC      fs/fuse/file.o
+  CC      sound/core/pcm_drm_eld.o
+  CC      fs/incfs/integrity.o
+  CC      fs/incfs/main.o
+  CC      fs/incfs/vfs.o
+  CC      fs/f2fs/data.o
+  CC      fs/ext4/ialloc.o
+  CC      sound/core/pcm_iec958.o
+  CC      fs/fuse/inode.o
+  CC      kernel/rcu/rcu_segcblist.o
+  AR      kernel/rcu/built-in.a
+  CC      sound/core/rawmidi.o
+  CC      kernel/sched/core.o
+  AR      fs/incfs/incrementalfs.o
+  AR      fs/incfs/built-in.a
+  CC      fs/jbd2/transaction.o
+  CC      sound/core/compress_offload.o
+  CC      fs/fuse/control.o
+  CC      fs/ext4/indirect.o
+  CC      fs/jbd2/commit.o
+  AR      sound/core/snd.o
+  AR      sound/core/snd-hwdep.o
+  AR      sound/core/snd-timer.o
+  AR      sound/core/snd-pcm.o
+  AR      sound/core/snd-rawmidi.o
+  AR      sound/core/snd-compress.o
+  AR      sound/core/built-in.a
+  AR      sound/hda/built-in.a
+  AR      sound/i2c/other/built-in.a
+  AR      sound/i2c/built-in.a
+  CC      fs/fuse/xattr.o
+  AR      sound/isa/ad1816a/built-in.a
+  AR      sound/isa/ad1848/built-in.a
+  AR      sound/isa/cs423x/built-in.a
+  AR      sound/isa/es1688/built-in.a
+  AR      sound/isa/galaxy/built-in.a
+  AR      sound/isa/gus/built-in.a
+  AR      sound/isa/msnd/built-in.a
+  AR      sound/isa/opti9xx/built-in.a
+  AR      sound/isa/sb/built-in.a
+  CC      fs/jbd2/recovery.o
+  AR      sound/isa/wavefront/built-in.a
+  AR      sound/isa/wss/built-in.a
+  AR      sound/isa/built-in.a
+  CC      fs/f2fs/node.o
+  AR      sound/mips/built-in.a
+  AR      sound/parisc/built-in.a
+  AR      sound/pci/ac97/built-in.a
+  AR      sound/pci/ali5451/built-in.a
+  AR      sound/pci/asihpi/built-in.a
+  AR      sound/pci/au88x0/built-in.a
+  AR      sound/pci/aw2/built-in.a
+  AR      sound/pci/ca0106/built-in.a
+  CC      fs/fuse/acl.o
+  AR      sound/pci/cs46xx/built-in.a
+  AR      sound/pci/cs5535audio/built-in.a
+  CC      fs/ext4/inline.o
+  AR      sound/pci/ctxfi/built-in.a
+  AR      sound/pci/echoaudio/built-in.a
+  AR      sound/pci/emu10k1/built-in.a
+  AR      sound/pci/hda/built-in.a
+  AR      sound/pci/ice1712/built-in.a
+  AR      sound/pci/korg1212/built-in.a
+  AR      sound/pci/lola/built-in.a
+  AR      sound/pci/lx6464es/built-in.a
+  AR      sound/pci/mixart/built-in.a
+  AR      sound/pci/nm256/built-in.a
+  CC      fs/jbd2/checkpoint.o
+  AR      sound/pci/oxygen/built-in.a
+  AR      sound/pci/pcxhr/built-in.a
+  AR      sound/pci/riptide/built-in.a
+  AR      sound/pci/rme9652/built-in.a
+  AR      sound/pci/trident/built-in.a
+  CC      fs/fuse/passthrough.o
+  CC      kernel/sched/loadavg.o
+  AR      sound/pci/vx222/built-in.a
+  AR      sound/pci/ymfpci/built-in.a
+  AR      sound/pci/built-in.a
+  AR      sound/pcmcia/pdaudiocf/built-in.a
+  AR      sound/pcmcia/vx/built-in.a
+  AR      sound/pcmcia/built-in.a
+  AR      sound/ppc/built-in.a
+  AR      sound/sh/built-in.a
+  CC      fs/ext4/inode.o
+  CC      sound/soc/soc-core.o
+  CC      kernel/sched/clock.o
+  AR      fs/fuse/fuse.o
+  CC      fs/jbd2/revoke.o
+  AR      fs/fuse/built-in.a
+  CC      fs/kernfs/mount.o
+  CC      kernel/sched/cputime.o
+  CC      fs/jbd2/journal.o
+  CC      fs/kernfs/inode.o
+  CC      fs/f2fs/segment.o
+  CC      sound/soc/soc-dapm.o
+  CC      kernel/sched/idle_task.o
+  CC      fs/kernfs/dir.o
+  AR      fs/jbd2/jbd2.o
+  CC      fs/kernfs/file.o
+  AR      fs/jbd2/built-in.a
+  CC      fs/nls/nls_base.o
+  CC      kernel/sched/fair.o
+  CC      sound/soc/soc-jack.o
+  CC      fs/nls/nls_cp437.o
+  CC      fs/kernfs/symlink.o
+  CC      fs/nls/nls_iso8859-1.o
+  CC      fs/ext4/ioctl.o
+  AR      fs/kernfs/built-in.a
+  CC      fs/nomount/nomount.o
+  AR      fs/nls/built-in.a
+  CC      kernel/time/time.o
+  CC      sound/soc/soc-cache.o
+  AR      fs/nomount/built-in.a
+  AR      sound/sparc/built-in.a
+  AR      sound/spi/built-in.a
+  CC      fs/f2fs/recovery.o
+  CC      kernel/time/timer.o
+  CC      kernel/sched/rt.o
+  CC      fs/ext4/mballoc.o
+  CC      sound/soc/soc-utils.o
+  CC      fs/f2fs/shrinker.o
+  CC      kernel/time/hrtimer.o
+  CC      fs/ext4/migrate.o
+  CC      sound/soc/soc-pcm.o
+  CC      fs/f2fs/extent_cache.o
+  CC      kernel/sched/deadline.o
+  CC      kernel/time/timekeeping.o
+  CC      fs/ext4/mmp.o
+  CC      fs/f2fs/sysfs.o
+  CC      kernel/time/ntp.o
+  CC      sound/soc/soc-io.o
+  CC      kernel/sched/wait.o
+  CC      fs/ext4/move_extent.o
+  CC      kernel/sched/wait_bit.o
+  CC      fs/notify/fsnotify.o
+  CC      kernel/time/clocksource.o
+  CC      kernel/sched/swait.o
+  CC      sound/soc/soc-devres.o
+  CC      fs/notify/notification.o
+  CC      fs/f2fs/debug.o
+  CC      kernel/sched/completion.o
+  CC      fs/notify/group.o
+  CC      fs/ext4/namei.o
+  CC      kernel/sched/idle.o
+  CC      fs/notify/mark.o
+  CC      kernel/time/jiffies.o
+  CC      fs/notify/fdinfo.o
+  CC      sound/soc/soc-ops.o
+  CC      kernel/time/timer_list.o
+  CC      fs/notify/dnotify/dnotify.o
+  CC      kernel/time/timeconv.o
+  AR      fs/notify/dnotify/built-in.a
+  AR      fs/notify/fanotify/built-in.a
+  CC      fs/f2fs/xattr.o
+  CC      fs/notify/inotify/inotify_fsnotify.o
+  CC      kernel/time/timecounter.o
+  CC      kernel/sched/cpupri.o
+  CC      kernel/time/alarmtimer.o
+  CC      fs/notify/inotify/inotify_user.o
+  CC      sound/soc/soc-compress.o
+  CC      fs/ext4/page-io.o
+  CC      kernel/time/posix-timers.o
+  AR      sound/soc/adi/built-in.a
+  AR      sound/soc/amd/built-in.a
+  AR      sound/soc/atmel/built-in.a
+  AR      fs/notify/inotify/built-in.a
+  AR      fs/notify/built-in.a
+  AR      sound/soc/au1x/built-in.a
+  AR      sound/soc/bcm/built-in.a
+  CC      kernel/sched/cpudeadline.o
+  AR      sound/synth/built-in.a
+  AR      sound/soc/blackfin/built-in.a
+  AR      sound/soc/cirrus/built-in.a
+  CC      sound/soc/codecs/hdmi-codec.o
+  CC      kernel/trace/trace_clock.o
+  CC      kernel/sched/topology.o
+  CC      fs/f2fs/acl.o
+  CC      kernel/trace/ring_buffer.o
+  CC      kernel/time/posix-cpu-timers.o
+  CC      fs/ext4/readpage.o
+  AR      sound/soc/codecs/snd-soc-hdmi-codec.o
+  AR      sound/soc/codecs/built-in.a
+  AR      sound/soc/davinci/built-in.a
+  AR      sound/soc/dwc/built-in.a
+  AR      sound/soc/fsl/built-in.a
+  CC      kernel/time/posix-clock.o
+  AR      sound/soc/generic/built-in.a
+  AR      sound/soc/hisilicon/built-in.a
+  AR      sound/soc/img/built-in.a
+  CC      kernel/sched/stop_task.o
+  AR      sound/soc/intel/boards/built-in.a
+  AR      sound/soc/intel/built-in.a
+  CC      fs/f2fs/verity.o
+  AR      sound/soc/jz4740/built-in.a
+  AR      sound/soc/kirkwood/built-in.a
+  AR      sound/soc/mediatek/built-in.a
+  AR      sound/soc/mxs/built-in.a
+  AR      sound/soc/nuc900/built-in.a
+  AR      sound/soc/omap/built-in.a
+  AR      sound/soc/pxa/built-in.a
+  AR      sound/soc/qcom/built-in.a
+  CC      kernel/trace/trace.o
+  AR      sound/soc/rockchip/built-in.a
+  AR      sound/soc/samsung/built-in.a
+  CC      kernel/time/itimer.o
+  AR      sound/soc/sh/built-in.a
+  CC      fs/ext4/resize.o
+  AR      sound/soc/sirf/built-in.a
+  AR      sound/soc/spear/built-in.a
+  AR      sound/soc/sti/built-in.a
+  AR      sound/soc/stm/built-in.a
+  AR      sound/soc/sunxi/built-in.a
+  AR      sound/soc/tegra/built-in.a
+  AR      sound/soc/txx9/built-in.a
+  AR      sound/soc/ux500/built-in.a
+  AR      sound/soc/xtensa/built-in.a
+  AR      sound/soc/zte/built-in.a
+  AR      sound/soc/snd-soc-core.o
+  CC      kernel/sched/sched_avg.o
+  AR      fs/f2fs/f2fs.o
+  AR      sound/soc/built-in.a
+  AR      fs/f2fs/built-in.a
+  CC      fs/overlayfs/super.o
+  CC      sound/usb/card.o
+  CC      fs/overlayfs/namei.o
+  CC      fs/ext4/super.o
+  CC      kernel/time/clockevents.o
+  CC      fs/overlayfs/util.o
+  CC      fs/overlayfs/inode.o
+  CC      kernel/trace/trace_output.o
+  CC      sound/usb/clock.o
+  CC      kernel/sched/energy.o
+  CC      kernel/time/tick-common.o
+  CC      fs/overlayfs/dir.o
+  CC      fs/overlayfs/readdir.o
+  CC      kernel/trace/trace_seq.o
+  CC      kernel/trace/trace_stat.o
+  CC      fs/overlayfs/copy_up.o
+  CC      sound/usb/endpoint.o
+  CC      kernel/time/tick-broadcast.o
+  CC      kernel/sched/autogroup.o
+  AR      fs/overlayfs/overlay.o
+  AR      fs/overlayfs/built-in.a
+  AR      sound/x86/built-in.a
+  CC      sound/last.o
+  CC      kernel/time/tick-broadcast-hrtimer.o
+  CC      kernel/freezer.o
+  CC      sound/usb/format.o
+  CC      kernel/trace/trace_printk.o
+  CC      kernel/sched/tune.o
+  CC      kernel/time/sched_clock.o
+  CC      fs/ext4/symlink.o
+  CC      kernel/time/tick-oneshot.o
+  CC      kernel/profile.o
+  CC      sound/usb/helper.o
+  CC      kernel/trace/trace_sched_switch.o
+  CC      kernel/time/tick-sched.o
+  CC      kernel/sched/cpuacct.o
+  CC      fs/ext4/sysfs.o
+  CC      sound/usb/mixer.o
+  CC      fs/proc/task_mmu.o
+  CC      kernel/sched/cpufreq.o
+  AR      kernel/time/built-in.a
+  CC      kernel/trace/trace_nop.o
+  CC      fs/pstore/inode.o
+  CC      fs/ext4/xattr.o
+  CC      fs/pstore/platform.o
+  CC      kernel/sched/cpufreq_schedutil.o
+  CC      fs/proc/inode.o
+  CC      sound/usb/mixer_quirks.o
+  CC      fs/pstore/pmsg.o
+  CC      kernel/trace/blktrace.o
+  CC      fs/proc/root.o
+  CC      fs/proc/base.o
+  CC      fs/pstore/ram.o
+  CC      sound/usb/mixer_scarlett.o
+  CC      kernel/trace/trace_events.o
+  CC      kernel/sched/membarrier.o
+  CC      fs/ext4/xattr_trusted.o
+  CC      sound/usb/mixer_us16x08.o
+  CC      fs/proc/generic.o
+  CC      fs/pstore/ram_core.o
+  CC      fs/proc/array.o
+  CC      fs/ext4/xattr_user.o
+  CC      kernel/sched/psi.o
+  CC      sound/usb/pcm.o
+  AR      fs/pstore/pstore.o
+  CC      kernel/trace/trace_export.o
+  AR      fs/pstore/ramoops.o
+  AR      fs/pstore/built-in.a
+  CC      fs/quota/dquot.o
+  AR      kernel/sched/built-in.a
+  CC      fs/proc/fd.o
+  CC      fs/ext4/acl.o
+  CC      fs/proc/proc_tty.o
+  AR      sound/soundcore.o
+  CC      sound/usb/proc.o
+  CC      kernel/trace/trace_event_perf.o
+  CC      fs/ext4/xattr_security.o
+  CC      kernel/trace/trace_events_filter.o
+  CC      sound/usb/quirks.o
+  CC      fs/proc/cmdline.o
+  CC      fs/quota/quota_v2.o
+  CC      fs/proc/consoles.o
+  CC      fs/quota/quota_tree.o
+  CC      kernel/trace/trace_events_trigger.o
+  CC      fs/ext4/verity.o
+  CC      fs/quota/quota.o
+  CC      sound/usb/stream.o
+  CC      fs/proc/cpuinfo.o
+  CC      fs/proc/devices.o
+  CC      kernel/trace/bpf_trace.o
+  CC      fs/proc/interrupts.o
+  CC      kernel/trace/error_report-traces.o
+  AR      fs/ext4/ext4.o
+  AR      fs/ext4/built-in.a
+  CC      fs/ramfs/inode.o
+  CC      fs/proc/loadavg.o
+  CC      sound/usb/badd.o
+  CC      fs/proc/meminfo.o
+  CC      fs/quota/kqid.o
+  CC      kernel/stacktrace.o
+  CC      kernel/trace/power-traces.o
+  CC      fs/ramfs/file-mmu.o
+  CC      fs/quota/netlink.o
+  CC      sound/usb/midi.o
+  CC      kernel/futex.o
+  AR      fs/ramfs/ramfs.o
+  AR      fs/ramfs/built-in.a
+  CC      kernel/trace/rpm-traces.o
+  CC      fs/proc/stat.o
+  AR      sound/usb/6fire/built-in.a
+  CC      kernel/smp.o
+  CC      fs/proc/uptime.o
+  AR      fs/quota/built-in.a
+  CC      fs/proc/version.o
+  AR      sound/usb/bcd2000/built-in.a
+  CC      fs/sdcardfs/dentry.o
+  AR      sound/usb/caiaq/built-in.a
+  AR      sound/usb/hiface/built-in.a
+  AR      sound/usb/misc/built-in.a
+  CC      fs/proc/softirqs.o
+  AR      sound/usb/usx2y/built-in.a
+  CC      sound/usb/usb_audio_qmi_v01.o
+  CC      fs/sdcardfs/file.o
+  CC      kernel/trace/trace_probe.o
+  CC      sound/usb/usb_audio_qmi_svc.o
+  CC      fs/proc/namespaces.o
+  CC      kernel/module.o
+  CC      fs/sdcardfs/inode.o
+  CC      kernel/trace/trace_uprobe.o
+  CC      fs/sdcardfs/main.o
+  CC      fs/sysfs/file.o
+  CC      fs/sdcardfs/super.o
+  CC      fs/proc/self.o
+  CC      fs/sysfs/dir.o
+  CC      fs/sdcardfs/lookup.o
+  CC      fs/sysfs/symlink.o
+  AR      sound/usb/snd-usb-audio.o
+  CC      fs/proc/thread_self.o
+  AR      sound/usb/snd-usbmidi-lib.o
+  AR      sound/usb/built-in.a
+  AR      sound/built-in.a
+  CC      fs/sysfs/mount.o
+  CC      fs/sysfs/group.o
+  CC      fs/tracefs/inode.o
+  SHIPPED fs/unicode/utf8data.h
+  AR      kernel/trace/built-in.a
+  CC      fs/unicode/utf8-core.o
+  CC      kernel/uid16.o
+  CC      fs/sdcardfs/mmap.o
+  CC      fs/proc/uid.o
+  AR      fs/sysfs/built-in.a
+  CC      fs/unicode/utf8-norm.o
+  CC      kernel/kallsyms.o
+  CC      fs/proc/proc_sysctl.o
+  CC      fs/sdcardfs/packagelist.o
+  AR      fs/tracefs/tracefs.o
+  AR      fs/tracefs/built-in.a
+  AR      fs/unicode/unicode.o
+  CC      fs/verity/enable.o
+  AR      fs/unicode/built-in.a
+  CC      kernel/compat.o
+  CC      fs/proc/proc_net.o
+  CC      fs/sdcardfs/derived_perm.o
+  CC      fs/verity/hash_algs.o
+  CC      fs/proc/kmsg.o
+  CC      fs/eventpoll.o
+  CC      fs/verity/init.o
+  CC      fs/anon_inodes.o
+  CC      fs/verity/measure.o
+  CC      fs/proc/page.o
+  CC      kernel/utsname.o
+  CC      kernel/user_namespace.o
+  CC      fs/signalfd.o
+  CC      fs/verity/open.o
+  AR      fs/proc/proc.o
+  CC      kernel/pid_namespace.o
+  AR      fs/proc/built-in.a
+  CC      fs/timerfd.o
+  CC      fs/verity/verify.o
+  CC      fs/verity/signature.o
+  AR      fs/sdcardfs/sdcardfs.o
+  AR      fs/sdcardfs/built-in.a
+  CC      fs/eventfd.o
+  AR      fs/verity/built-in.a
+  CC      fs/userfaultfd.o
+  GZIP    kernel/config_data.gz
+  CC      fs/aio.o
+  CC      fs/locks.o
+  CC      kernel/stop_machine.o
+  CC      fs/compat.o
+  CC      kernel/audit.o
+  CC      fs/compat_ioctl.o
+  CC      fs/binfmt_script.o
+  CC      fs/binfmt_elf.o
+  CC      kernel/auditfilter.o
+  CC      fs/compat_binfmt_elf.o
+  CC      fs/mbcache.o
+  CC      fs/posix_acl.o
+  CC      kernel/auditsc.o
+  CC      fs/coredump.o
+  CC      fs/drop_caches.o
+  CC      fs/dcookies.o
+  CC      kernel/audit_watch.o
+  CC      kernel/audit_fsnotify.o
+  CC      kernel/audit_tree.o
+  CC      kernel/seccomp.o
+  CC      kernel/utsname_sysctl.o
+  CC      kernel/taskstats.o
+  AR      fs/built-in.a
+  CC      kernel/tsacct.o
+  CC      kernel/tracepoint.o
+  CC      kernel/irq_work.o
+  CC      kernel/cpu_pm.o
+  CC      kernel/jump_label.o
+  CC      kernel/memremap.o
+  CHK     kernel/config_data.h
+  UPD     kernel/config_data.h
+  CC      kernel/configs.o
+  AR      kernel/built-in.a
+make[1]: Leaving directory '/home/runner/work/Erabous_Kernel/Erabous_Kernel/out'
+make: *** [Makefile:151: sub-make] Error 2
+Cacheable calls:   93310 / 99224 (94.04%)
+  Hits:            87092 / 93310 (93.34%)
+    Direct:        48622 / 87092 (55.83%)
+    Preprocessed:  38470 / 87092 (44.17%)
+  Misses:           6218 / 93310 ( 6.66%)
+Uncacheable calls:  5836 / 99224 ( 5.88%)
+Errors:               78 / 99224 ( 0.08%)
+Local storage:
+  Cache size (GB):   0.3 /   4.0 ( 7.49%)
+  Hits:            87092 / 93310 (93.34%)
+  Misses:           6218 / 93310 ( 6.66%)
+ Kernel build failed (make exit code 2)
