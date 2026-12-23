@@ -102,7 +102,22 @@ While the unified `miatoll` build supports all four variants above, all telemetr
 ### Root, Networking & Extras
 * **SukiSU-Nova + SUSFS:** Inline-hooked KernelSU (SukiSU-Nova) with full SUSFS hiding hooks for banking compatibility.
 * **Networking:** `BBRv3` (`CONFIG_DEFAULT_BBR=y`) paired with `fq_codel` (`WESTWOOD` & `CUBIC` also built-in).
-* **Display & Haptics:** KCAL color calibration (`CONFIG_DRM_MSM_KCAL_CTRL=y`), refined AW8624 perceptual gain curve (`0x44`/`0x6C`/`0x74`) + `wf_10` `3300 mV` tuning for firmer Back Gesture feedback, 5s-cached `ram_vbat_comp` voltage compensation, and extended `stop_delay` poll reliability.
+* **Display & Haptics:** KCAL color calibration (`CONFIG_DRM_MSM_KCAL_CTRL=y`) and a surya-inspired AW8624 strength mapping (`0x40` half-gain floor → `0x80` full scale at MEDIUM+, stock DT waveforms preserved, per-effect DT voltage calibration intact). Runtime tunables: `/sys/bus/i2c/devices/1-005a/gain_floor` and `min_on_ms`; 5s-cached `ram_vbat_comp` compensation and extended `stop_delay` polling remain.
+
+---
+
+## 🧪 Recent Session — 24 December 2026
+
+A gentle, complete write-up with reasoning, measurements and trade-offs lives in [`Documentation/ERABOUS_SESSION_2026-12-24.md`](Documentation/ERABOUS_SESSION_2026-12-24.md).
+
+- 🚀 **KGSL timeline + `GPU_AUX_COMMAND` + syncpoint timelines** backported from msm-4.19, including the `numsyncs` bounds check (CVE-2023-33106); GPU health checked clean.
+- 🎨 **`CONFIG_TRACE_GPU_MEM`** enabled so Android's `gpu_mem` accounting can see per-process and global GPU memory.
+- 🧠 **zRAM deduplication** verified on device: ~10 MiB metadata saved ~51 MiB of duplicate compressed pages (net win).
+- 🎛️ **AW8624 haptics** moved to a tested half-gain-floor → full-scale curve with runtime `gain_floor` / `min_on_ms` entries and passing selftests.
+- 🧪 **`CONFIG_DEBUG_FS` + `CONFIG_KSM`** added for suspend/wakeup diagnosis and lightweight page dedup; UKSM was not ported.
+- 📶 **Device-side `wifi_tune` module** keeps WiFi power-save off, scan throttling off, and applies low-latency BBR/TCP sysctls (module only — no kernel ABI change).
+- 🔋 **Deep sleep** actually works: a short screen-off test logged 23 suspend cycles; wake-lock testing is deferred for a later quiet test window.
+- 🙅 **Not ported, with reasons in the defconfig:** F2FS ATGC (missing 4.14 infrastructure), UFS HPB (no driver / unverified support), UKSM (absent), and SCHED_BORE/CASS (CI verify gate requires off).
 
 ---
 

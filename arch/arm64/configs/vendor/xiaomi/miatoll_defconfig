@@ -30,6 +30,10 @@ CONFIG_CGROUP_CPUACCT=y
 CONFIG_CGROUP_BPF=y
 CONFIG_NAMESPACES=y
 CONFIG_PID_NS=y
+# SCHED_CASS / SCHED_BORE are intentionally left disabled.
+# The CI verify gate requires both to stay off for QTI EAS / AOSP
+# responsiveness and MM stability; a BORE test build failed only at that
+# gate and was reverted. CASS was not enabled for the same reason.
 # CONFIG_SCHED_CASS is not set
 # CONFIG_SCHED_BORE is not set
 CONFIG_SCHED_AUTOGROUP=y
@@ -123,6 +127,9 @@ CONFIG_PREEMPT=y
 CONFIG_HZ_300=y
 CONFIG_DEFAULT_MMAP_MIN_ADDR=32768
 CONFIG_CMA=y
+# MADVISE-only THP: lets apps opt in to 2 MB pages without changing global
+# fault behavior. The 4.14 API fixes live in mm/huge_memory.c, mm/khugepaged.c
+# and fs/proc/task_mmu.c. Boot and runtime verified with thp_collapse_alloc.
 CONFIG_TRANSPARENT_HUGEPAGE=y
 CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y
 CONFIG_ZSMALLOC=y
@@ -406,6 +413,8 @@ CONFIG_FW_LOADER_USER_HELPER_FALLBACK=y
 CONFIG_REGMAP_WCD_IRQ=y
 CONFIG_DMA_CMA=y
 CONFIG_ZRAM=y
+# Content-based dedup for zRAM (use_dedup sysfs). Verified on device:
+# ~10 MiB metadata avoids ~51 MiB of duplicate compressed pages, net saving.
 CONFIG_ZRAM_DEDUP=y
 CONFIG_SWAP=y
 CONFIG_BLK_DEV_LOOP=y
@@ -859,10 +868,17 @@ CONFIG_CC_STACKPROTECTOR_STRONG=y
 CONFIG_AUDIT=y
 CONFIG_PROFILING=y
 CONFIG_DEBUG_KERNEL=y
+# DEBUG_FS exposes /sys/kernel/debug/wakeup_sources for deep-sleep diagnosis
+# and enables KGSL/UFS debugfs helpers. Root-only; no runtime cost when unused.
 CONFIG_DEBUG_FS=y
+# Standard KSM for MADV_MERGEABLE pages only (low-risk RAM dedup).
+# UKSM is not present in this 4.14 tree and was intentionally not ported.
 CONFIG_KSM=y
 CONFIG_GKI_HACKS_TO_FIX=y
 # CONFIG_SCHED_DEBUG is not set
+# Reports per-process and global GPU memory totals via trace_gpu_mem_total;
+# consumed by Android's gpu_mem BPF program. Matching KGSL hooks are in
+# drivers/gpu/msm/kgsl_device.h.
 CONFIG_TRACE_GPU_MEM=y
 CONFIG_UTS_NS=y
 
@@ -1049,3 +1065,27 @@ CONFIG_CRYPTO_ZSTD=y
 
 # Disable Qualcomm download mode so SDI is cleared at probe for fast cold boot
 # CONFIG_QCOM_DLOAD_MODE is not set
+
+# ---------------------------------------------------------------------------
+# Intentionally NOT ported / not enabled (kept here so the next maintainer
+# does not re-discover the same dead ends):
+#
+#  * F2FS Age-Threshold GC (ATGC): not ported. The newer upstream patch
+#    depends on F2FS in-memory curseg / pinned-segment infrastructure that
+#    does not exist in this 4.14 F2FS tree and does not apply cleanly.
+#  * UFS HPB (Host Performance Booster): not ported. No UFS HPB driver
+#    exists in this 4.14 tree, and the atoll UFS stack/stock configuration
+#    does not enable it; hardware/firmware support is unverified.
+#  * UKSM: not present in this tree. Standard KSM is enabled instead
+#    (MADV_MERGEABLE pages only) to avoid introducing a large out-of-tree
+#    scanner.
+#  * SCHED_BORE / SCHED_CASS: left off by CI verify gate requirement (QTI EAS
+#    responsiveness and MM stability), see the note near CONFIG_SCHED_AUTOGROUP.
+#  * KGSL timeline + IOCTL_KGSL_GPU_AUX_COMMAND + timeline syncpoints ARE
+#    ported (drivers/gpu/msm/kgsl_timeline.c, kgsl.c, kgsl_drawobj.c,
+#    adreno_dispatch.c); numsyncs bounds check included (CVE-2023-33106).
+#  * Deep-sleep wake-lock testing was deferred; debugfs is enabled so
+#    wakeup_sources can be inspected on the next test cycle.
+#  * PhonePe root-detection / self-exit investigation remains paused
+#    (userspace issue, unrelated to this kernel config).
+# ---------------------------------------------------------------------------
