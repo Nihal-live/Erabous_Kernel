@@ -888,7 +888,7 @@ CONFIG_KSU_SUSFS_SUS_SU=y
 # Legacy kernel (< 5.10), so it is built in rather than loaded as an LKM.
 # CONFIG_KEYS is required: the userspace `nm` tool talks to the kernel
 # through add_key()/keyctl rather than an ioctl on a /dev node.
-CONFIG_HYBRIDMOUNT=y
+CONFIG_NOMOUNT=y
 CONFIG_KEYS=y
 CONFIG_UCLAMP_TASK=y
 CONFIG_UCLAMP_TASK_GROUP=y
