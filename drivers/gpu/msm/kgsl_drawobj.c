@@ -33,6 +33,7 @@
 #include "kgsl_device.h"
 #include "kgsl_drawobj.h"
 #include "kgsl_sync.h"
+#include "kgsl_timeline.h"
 #include "kgsl_trace.h"
 #include "kgsl_compat.h"
 
@@ -52,17 +53,30 @@ void kgsl_drawobj_destroy_object(struct kref *kref)
 	kgsl_context_put(drawobj->context);
 
 	switch (drawobj->type) {
-	case SYNCOBJ_TYPE:
+	case SYNCOBJ_TYPE: {
+		unsigned int i;
+
 		syncobj = SYNCOBJ(drawobj);
+		for (i = 0; i < syncobj->numsyncs; i++) {
+			struct kgsl_drawobj_sync_event *event =
+				&syncobj->synclist[i];
+
+			if (event->type == KGSL_CMD_SYNCPOINT_TYPE_TIMELINE)
+				kfree(event->priv);
+		}
 		kfree(syncobj->synclist);
 		kfree(syncobj);
 		break;
+	}
 	case CMDOBJ_TYPE:
 	case MARKEROBJ_TYPE:
 		kfree(CMDOBJ(drawobj));
 		break;
 	case SPARSEOBJ_TYPE:
 		kfree(SPARSEOBJ(drawobj));
+		break;
+	case TIMELINEOBJ_TYPE:
+		kfree(TIMELINEOBJ(drawobj));
 		break;
 	}
 }
@@ -94,6 +108,16 @@ void kgsl_dump_syncpoints(struct kgsl_device *device,
 			break;
 		}
 		case KGSL_CMD_SYNCPOINT_TYPE_FENCE: {
+			break;
+		}
+		case KGSL_CMD_SYNCPOINT_TYPE_TIMELINE: {
+			int j;
+			struct event_timeline_info *info = event->priv;
+
+			for (j = 0; info && info[j].timeline; j++)
+				dev_err(device->dev,
+					"[%d]  timeline: %d seqno %lld\n",
+					i, info[j].timeline, info[j].seqno);
 			break;
 		}
 		}
@@ -141,6 +165,20 @@ static void syncobj_timer(unsigned long data)
 				i, event->context->id, event->timestamp);
 			break;
 		case KGSL_CMD_SYNCPOINT_TYPE_FENCE: {
+			break;
+		}
+		case KGSL_CMD_SYNCPOINT_TYPE_TIMELINE: {
+			int j;
+			struct event_timeline_info *info = event->priv;
+
+			dev_err(device->dev, "       [%u] FENCE %s\n",
+				i, dma_fence_is_signaled(event->fence) ?
+					"signaled" : "not signaled");
+
+			for (j = 0; info && info[j].timeline; j++)
+				dev_err(device->dev,
+					"       TIMELINE %d SEQNO %lld\n",
+					info[j].timeline, info[j].seqno);
 			break;
 		}
 		}
@@ -265,6 +303,11 @@ static void drawobj_destroy_sync(struct kgsl_drawobj *drawobj)
 			kgsl_sync_fence_async_cancel(event->handle);
 			kgsl_drawobj_put(drawobj);
 			break;
+		case KGSL_CMD_SYNCPOINT_TYPE_TIMELINE:
+			dma_fence_remove_callback(event->fence, &event->cb);
+			dma_fence_put(event->fence);
+			kgsl_drawobj_put(drawobj);
+			break;
 		}
 	}
 
@@ -277,6 +320,19 @@ static void drawobj_destroy_sync(struct kgsl_drawobj *drawobj)
 		drawobj->device->ftbl->drawctxt_sched(drawobj->device,
 							drawobj->context);
 
+}
+
+static void timelineobj_destroy(struct kgsl_drawobj *drawobj)
+{
+	struct kgsl_drawobj_timeline *timelineobj = TIMELINEOBJ(drawobj);
+	int i;
+
+	for (i = 0; i < timelineobj->count; i++)
+		kgsl_timeline_put(timelineobj->timelines[i].timeline);
+
+	kvfree(timelineobj->timelines);
+	timelineobj->timelines = NULL;
+	timelineobj->count = 0;
 }
 
 static void drawobj_destroy_cmd(struct kgsl_drawobj *drawobj)
@@ -316,6 +372,8 @@ void kgsl_drawobj_destroy(struct kgsl_drawobj *drawobj)
 		drawobj_destroy_cmd(drawobj);
 	else if (drawobj->type == SPARSEOBJ_TYPE)
 		drawobj_destroy_sparse(drawobj);
+	else if (drawobj->type == TIMELINEOBJ_TYPE)
+		timelineobj_destroy(drawobj);
 	else
 		return;
 
@@ -336,6 +394,121 @@ static bool drawobj_sync_fence_func(void *priv)
 		return true;
 	}
 	return false;
+}
+
+static void drawobj_sync_timeline_fence_work(struct work_struct *work)
+{
+	struct kgsl_drawobj_sync_event *event = container_of(work,
+		struct kgsl_drawobj_sync_event, work);
+
+	dma_fence_put(event->fence);
+	kgsl_drawobj_put(&event->syncobj->base);
+}
+
+static void drawobj_sync_timeline_fence_callback(struct dma_fence *f,
+		struct dma_fence_cb *cb)
+{
+	struct kgsl_drawobj_sync_event *event = container_of(cb,
+		struct kgsl_drawobj_sync_event, cb);
+
+	/*
+	 * Mark the event as synced and then fire off a worker to handle
+	 * removing the fence
+	 */
+	if (drawobj_sync_expire(event->device, event))
+		queue_work(kgsl_driver.mem_workqueue, &event->work);
+}
+
+static struct event_timeline_info *
+drawobj_get_sync_timeline_priv(void __user *uptr, u64 usize, u32 count)
+{
+	int i;
+	struct event_timeline_info *priv;
+
+	/* Make sure we don't accidently overflow count */
+	if (count == UINT_MAX)
+		return NULL;
+
+	priv = kcalloc(count + 1, sizeof(*priv), GFP_KERNEL);
+	if (!priv)
+		return NULL;
+
+	for (i = 0; i < count; i++, uptr += usize) {
+		struct kgsl_timeline_val val;
+
+		if (copy_struct_from_user(&val, sizeof(val), uptr, usize))
+			continue;
+
+		priv[i].timeline = val.timeline;
+		priv[i].seqno = val.seqno;
+	}
+
+	priv[i].timeline = 0;
+	return priv;
+}
+
+static int drawobj_add_sync_timeline(struct kgsl_device *device,
+		struct kgsl_drawobj_sync *syncobj,
+		void *privdata)
+{
+	struct kgsl_drawobj *drawobj = DRAWOBJ(syncobj);
+	struct kgsl_cmd_syncpoint_timeline *sync = privdata;
+	struct kgsl_drawobj_sync_event *event;
+	struct dma_fence *fence;
+	unsigned int id;
+	int ret;
+
+	fence = kgsl_timelines_to_fence_array(device, sync->timelines,
+		sync->count, sync->timelines_size, false);
+	if (IS_ERR(fence))
+		return PTR_ERR(fence);
+
+	kref_get(&drawobj->refcount);
+
+	id = syncobj->numsyncs++;
+
+	event = &syncobj->synclist[id];
+
+	event->id = id;
+	event->type = KGSL_CMD_SYNCPOINT_TYPE_TIMELINE;
+	event->syncobj = syncobj;
+	event->device = device;
+	event->context = NULL;
+	event->fence = fence;
+	INIT_WORK(&event->work, drawobj_sync_timeline_fence_work);
+
+	INIT_LIST_HEAD(&event->cb.node);
+
+	event->priv =
+		drawobj_get_sync_timeline_priv(u64_to_user_ptr(sync->timelines),
+			sync->timelines_size, sync->count);
+
+	/* Set pending flag before adding callback to avoid race */
+	set_bit(event->id, &syncobj->pending);
+
+	/* Get a dma_fence refcount to hand over to the callback */
+	dma_fence_get(event->fence);
+	ret = dma_fence_add_callback(event->fence, &event->cb,
+		drawobj_sync_timeline_fence_callback);
+
+	if (ret) {
+		clear_bit(event->id, &syncobj->pending);
+
+		if (dma_fence_is_signaled(event->fence)) {
+			trace_syncpoint_fence_expire(syncobj, "signaled");
+			dma_fence_put(event->fence);
+			ret = 0;
+		}
+
+		/* Put the refcount from fence creation */
+		dma_fence_put(event->fence);
+		kgsl_drawobj_put(drawobj);
+		return ret;
+	}
+
+	/* Put the refcount from fence creation */
+	dma_fence_put(event->fence);
+	return 0;
 }
 
 /* drawobj_add_sync_fence() - Add a new sync fence syncpoint
@@ -465,6 +638,36 @@ done:
 	return ret;
 }
 
+struct kgsl_drawobj_sync *
+kgsl_drawobj_create_timestamp_syncobj(struct kgsl_device *device,
+		struct kgsl_context *context, unsigned int timestamp)
+{
+	struct kgsl_drawobj_sync *syncobj;
+	struct kgsl_cmd_syncpoint_timestamp priv;
+	int ret;
+
+	syncobj = kgsl_drawobj_sync_create(device, context);
+	if (IS_ERR(syncobj))
+		return syncobj;
+
+	syncobj->synclist = kzalloc(sizeof(*syncobj->synclist), GFP_KERNEL);
+	if (!syncobj->synclist) {
+		kgsl_drawobj_destroy(DRAWOBJ(syncobj));
+		return ERR_PTR(-ENOMEM);
+	}
+
+	priv.timestamp = timestamp;
+	priv.context_id = context->id;
+
+	ret = drawobj_add_sync_timestamp(device, syncobj, &priv);
+	if (ret) {
+		kgsl_drawobj_destroy(DRAWOBJ(syncobj));
+		return ERR_PTR(ret);
+	}
+
+	return syncobj;
+}
+
 /**
  * kgsl_drawobj_sync_add_sync() - Add a sync point to a command
  * batch
@@ -494,6 +697,10 @@ int kgsl_drawobj_sync_add_sync(struct kgsl_device *device,
 	case KGSL_CMD_SYNCPOINT_TYPE_FENCE:
 		psize = sizeof(struct kgsl_cmd_syncpoint_fence);
 		func = drawobj_add_sync_fence;
+		break;
+	case KGSL_CMD_SYNCPOINT_TYPE_TIMELINE:
+		psize = sizeof(struct kgsl_cmd_syncpoint_timeline);
+		func = drawobj_add_sync_timeline;
 		break;
 	default:
 		KGSL_DRV_ERR(device,
@@ -704,6 +911,83 @@ struct kgsl_drawobj_sync *kgsl_drawobj_sync_create(struct kgsl_device *device,
 				(unsigned long) syncobj);
 
 	return syncobj;
+}
+
+/**
+ * kgsl_drawobj_timeline_create() - Create a new timeline obj structure
+ * @device: Pointer to a KGSL device struct
+ * @context: Pointer to a KGSL context struct
+ *
+ * Allocate a new kgsl_drawobj_timeline structure
+ */
+struct kgsl_drawobj_timeline *
+kgsl_drawobj_timeline_create(struct kgsl_device *device,
+		struct kgsl_context *context)
+{
+	struct kgsl_drawobj_timeline *timelineobj = _drawobj_create(device,
+		context, sizeof(*timelineobj), TIMELINEOBJ_TYPE);
+
+	return timelineobj;
+}
+
+int kgsl_drawobj_add_timeline(struct kgsl_device_private *dev_priv,
+		struct kgsl_drawobj_timeline *timelineobj,
+		void __user *src, u64 cmdsize)
+{
+	struct kgsl_gpu_aux_command_timeline cmd;
+	int i, ret;
+
+	if (copy_struct_from_user(&cmd, sizeof(cmd), src, cmdsize))
+		return -EFAULT;
+
+	if (!cmd.count)
+		return -EINVAL;
+
+	timelineobj->timelines = kvcalloc(cmd.count,
+		sizeof(*timelineobj->timelines),
+		GFP_KERNEL | __GFP_NORETRY | __GFP_NOWARN);
+	if (!timelineobj->timelines)
+		return -ENOMEM;
+
+	src = u64_to_user_ptr(cmd.timelines);
+
+	for (i = 0; i < cmd.count; i++) {
+		struct kgsl_timeline_val val;
+
+		if (copy_struct_from_user(&val, sizeof(val), src,
+			cmd.timelines_size)) {
+			ret = -EFAULT;
+			goto err;
+		}
+
+		if (val.padding) {
+			ret = -EINVAL;
+			goto err;
+		}
+
+		timelineobj->timelines[i].timeline =
+			kgsl_timeline_by_id(dev_priv->device, val.timeline);
+
+		if (!timelineobj->timelines[i].timeline) {
+			ret = -ENODEV;
+			goto err;
+		}
+
+		trace_kgsl_drawobj_timeline(val.timeline, val.seqno);
+		timelineobj->timelines[i].seqno = val.seqno;
+
+		src += cmd.timelines_size;
+	}
+
+	timelineobj->count = cmd.count;
+	return 0;
+err:
+	for (i = 0; i < cmd.count; i++)
+		kgsl_timeline_put(timelineobj->timelines[i].timeline);
+
+	kvfree(timelineobj->timelines);
+	timelineobj->timelines = NULL;
+	return ret;
 }
 
 /**

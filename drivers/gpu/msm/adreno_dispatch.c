@@ -23,6 +23,7 @@
 #include "adreno_ringbuffer.h"
 #include "adreno_trace.h"
 #include "kgsl_sharedmem.h"
+#include "kgsl_timeline.h"
 
 #define DRAWQUEUE_NEXT(_i, _s) (((_i) + 1) % (_s))
 
@@ -400,6 +401,22 @@ static int _retire_syncobj(struct kgsl_drawobj_sync *syncobj,
 	return -EAGAIN;
 }
 
+static int _retire_timelineobj(struct kgsl_drawobj *drawobj,
+		struct adreno_context *drawctxt)
+{
+	struct kgsl_drawobj_timeline *timelineobj = TIMELINEOBJ(drawobj);
+	int i;
+
+	for (i = 0; i < timelineobj->count; i++)
+		kgsl_timeline_signal(timelineobj->timelines[i].timeline,
+			timelineobj->timelines[i].seqno);
+
+	_pop_drawobj(drawctxt);
+	_retire_timestamp(drawobj);
+
+	return 0;
+}
+
 /*
  * Retires all expired marker and sync objs from the context
  * queue and returns one of the below
@@ -435,6 +452,8 @@ static struct kgsl_drawobj *_process_drawqueue_get_next_drawobj(
 				return drawobj;
 		} else if (drawobj->type == SYNCOBJ_TYPE)
 			ret = _retire_syncobj(SYNCOBJ(drawobj), drawctxt);
+		else if (drawobj->type == TIMELINEOBJ_TYPE)
+			ret = _retire_timelineobj(drawobj, drawctxt);
 		else
 			return ERR_PTR(-EINVAL);
 
@@ -1243,6 +1262,21 @@ static int _queue_sparseobj(struct adreno_device *adreno_dev,
 	return 0;
 }
 
+static int _queue_auxobj(struct adreno_device *adreno_dev,
+	struct adreno_context *drawctxt, struct kgsl_drawobj *drawobj,
+	uint32_t *timestamp, unsigned int user_ts)
+{
+	int ret;
+
+	ret = get_timestamp(drawctxt, drawobj, timestamp, user_ts);
+	if (ret)
+		return ret;
+
+	drawctxt->queued_timestamp = *timestamp;
+	_queue_drawobj(drawctxt, drawobj);
+
+	return 0;
+}
 
 static int _queue_markerobj(struct adreno_device *adreno_dev,
 	struct adreno_context *drawctxt, struct kgsl_drawobj_cmd *markerobj,
@@ -1420,6 +1454,14 @@ int adreno_dispatcher_queue_cmds(struct kgsl_device_private *dev_priv,
 		case SYNCOBJ_TYPE:
 			_queue_syncobj(drawctxt, SYNCOBJ(drawobj[i]),
 						timestamp);
+			break;
+		case TIMELINEOBJ_TYPE:
+			ret = _queue_auxobj(adreno_dev, drawctxt,
+					drawobj[i], timestamp, user_ts);
+			if (ret) {
+				spin_unlock(&drawctxt->lock);
+				return ret;
+			}
 			break;
 		case SPARSEOBJ_TYPE:
 			ret = _queue_sparseobj(adreno_dev, drawctxt,

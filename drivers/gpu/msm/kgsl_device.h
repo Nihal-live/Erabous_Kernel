@@ -301,6 +301,10 @@ struct kgsl_device {
 	struct dentry *d_debugfs;
 	struct idr context_idr;
 	rwlock_t context_lock;
+	/* Iterator for assigning IDs to timelines */
+	struct idr timelines;
+	/* Spinlock to protect the timelines idr */
+	spinlock_t timelines_lock;
 
 	struct {
 		void *ptr;

@@ -13,6 +13,13 @@
 #ifndef __KGSL_DRAWOBJ_H
 #define __KGSL_DRAWOBJ_H
 
+#include <linux/dma-fence.h>
+#include <linux/kref.h>
+#include <linux/workqueue.h>
+
+struct kgsl_timeline;
+struct kgsl_device_private;
+
 #define DRAWOBJ(obj) (&obj->base)
 #define SYNCOBJ(obj) \
 	container_of(obj, struct kgsl_drawobj_sync, base)
@@ -20,11 +27,14 @@
 	container_of(obj, struct kgsl_drawobj_cmd, base)
 #define SPARSEOBJ(obj) \
 	container_of(obj, struct kgsl_drawobj_sparse, base)
+#define TIMELINEOBJ(obj) \
+	container_of(obj, struct kgsl_drawobj_timeline, base)
 
 #define CMDOBJ_TYPE     BIT(0)
 #define MARKEROBJ_TYPE  BIT(1)
 #define SYNCOBJ_TYPE    BIT(2)
 #define SPARSEOBJ_TYPE  BIT(3)
+#define TIMELINEOBJ_TYPE    BIT(4)
 
 /**
  * struct kgsl_drawobj - KGSL drawobj descriptor
@@ -103,6 +113,27 @@ struct kgsl_drawobj_sync {
 };
 
 /**
+ * struct kgsl_drawobj_timeline - KGSL timeline signal operation
+ */
+struct kgsl_drawobj_timeline {
+	/** @base: &struct kgsl_drawobj container */
+	struct kgsl_drawobj base;
+	struct {
+		/** @timeline: Pointer to a &struct kgsl_timeline */
+		struct kgsl_timeline *timeline;
+		/** @seqno: Sequence number to signal */
+		u64 seqno;
+	} *timelines;
+	/** @count: Number of items in timelines */
+	int count;
+};
+
+struct event_timeline_info {
+	u64 seqno;
+	u32 timeline;
+};
+
+/**
  * struct kgsl_drawobj_sync_event
  * @id: identifer (positiion within the pending bitmap)
  * @type: Syncpoint type
@@ -112,7 +143,10 @@ struct kgsl_drawobj_sync {
  * @timestamp: Pending timestamp for the event
  * @handle: Pointer to a sync fence handle
  * @device: Pointer to the KGSL device
- * @info: structure to hold info about the fence
+ * @priv: Type specific private information
+ * @fence: Pointer to a dma fence for KGSL_CMD_SYNCPOINT_TYPE_TIMELINE
+ * @cb: Callback struct for KGSL_CMD_SYNCPOINT_TYPE_TIMELINE
+ * @work: work_struct for KGSL_CMD_SYNCPOINT_TYPE_TIMELINE
  */
 struct kgsl_drawobj_sync_event {
 	unsigned int id;
@@ -122,6 +156,10 @@ struct kgsl_drawobj_sync_event {
 	unsigned int timestamp;
 	struct kgsl_sync_fence_cb *handle;
 	struct kgsl_device *device;
+	void *priv;
+	struct dma_fence *fence;
+	struct dma_fence_cb cb;
+	struct work_struct work;
 };
 
 /**
@@ -195,6 +233,15 @@ struct kgsl_drawobj_sparse *kgsl_drawobj_sparse_create(
 int kgsl_drawobj_sparse_add_sparselist(struct kgsl_device *device,
 		struct kgsl_drawobj_sparse *sparseobj, unsigned int id,
 		void __user *ptr, unsigned int size, unsigned int count);
+struct kgsl_drawobj_sync *
+kgsl_drawobj_create_timestamp_syncobj(struct kgsl_device *device,
+		struct kgsl_context *context, unsigned int timestamp);
+struct kgsl_drawobj_timeline *
+kgsl_drawobj_timeline_create(struct kgsl_device *device,
+		struct kgsl_context *context);
+int kgsl_drawobj_add_timeline(struct kgsl_device_private *dev_priv,
+		struct kgsl_drawobj_timeline *timelineobj,
+		void __user *src, u64 cmdsize);
 
 int kgsl_drawobjs_cache_init(void);
 void kgsl_drawobjs_cache_exit(void);

@@ -65,6 +65,14 @@
 #define trace_syncpoint_fence_expire(...) {}
 #define trace_syncpoint_timestamp(...) {}
 #define trace_syncpoint_timestamp_expire(...) {}
+#define trace_kgsl_timeline_alloc(...) {}
+#define trace_kgsl_timeline_destroy(...) {}
+#define trace_kgsl_timeline_signal(...) {}
+#define trace_kgsl_timeline_fence_alloc(...) {}
+#define trace_kgsl_timeline_fence_release(...) {}
+#define trace_kgsl_timeline_wait(...) {}
+#define trace_kgsl_aux_command(...) {}
+#define trace_kgsl_drawobj_timeline(...) {}
 
 #if 0
 #if !defined(_KGSL_TRACE_H) || defined(TRACE_HEADER_MULTI_READ)
