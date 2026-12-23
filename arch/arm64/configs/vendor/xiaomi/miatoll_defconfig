@@ -1034,6 +1034,7 @@ CONFIG_BPF_STREAM_PARSER=y
 # LZ4 v1.11.0 HC crypto backend and fgetpriority syscall filter
 CONFIG_CRYPTO_LZ4=y
 CONFIG_CRYPTO_LZ4HC=y
+CONFIG_CRYPTO_ZSTD=y
 # CONFIG_FGETPRIORITY is not set
 
 # Disable Qualcomm download mode so SDI is cleared at probe for fast cold boot
