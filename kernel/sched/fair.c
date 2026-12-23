@@ -7380,6 +7380,19 @@ static int select_idle_cpu(struct task_struct *p, struct sched_domain *sd, int t
 			nr = 4;
 	}
 
+	if (sched_feat(SIS_UTIL)) {
+		struct sched_domain_shared *sd_share;
+
+		sd_share = rcu_dereference(per_cpu(sd_llc_shared, target));
+		if (sd_share) {
+			/* because !--nr is the condition to stop scan */
+			nr = READ_ONCE(sd_share->nr_idle_scan) + 1;
+			/* overloaded LLC is unlikely to have idle cpu/core */
+			if (nr == 1)
+				return -1;
+		}
+	}
+
 	time = local_clock();
 
 	cpumask_and(cpus, sched_domain_span(sd), &p->cpus_allowed);
@@ -7453,6 +7466,14 @@ static inline int select_idle_sibling_cstate_aware(struct task_struct *p, int pr
 	 * Iterate the domains and find an elegible idle cpu.
 	 */
 	sd = rcu_dereference(per_cpu(sd_llc, target));
+	if (sched_feat(SIS_UTIL)) {
+		struct sched_domain_shared *sd_share;
+
+		sd_share = rcu_dereference(per_cpu(sd_llc_shared, target));
+		if (sd_share && !READ_ONCE(sd_share->nr_idle_scan) &&
+		    !idle_cpu(target))
+			return target;
+	}
 	for_each_lower_domain(sd) {
 		sg = sd->groups;
 		do {
@@ -10453,6 +10474,49 @@ static struct {
  * @env: The load balancing environment.
  * @sds: variable to hold the statistics for this sched_domain.
  */
+static void update_idle_cpu_scan(struct lb_env *env,
+				 unsigned long sum_util)
+{
+	struct sched_domain_shared *sd_share;
+	int llc_weight, pct;
+	u64 x, y, tmp;
+
+	/*
+	 * Update the number of CPUs to scan in the LLC domain, used as a hint
+	 * in select_idle_cpu()/select_idle_sibling().  Only update during
+	 * periodic load balancing: the shared cache line write is expensive
+	 * and CPU_NEWLY_IDLE can fire far more frequently.
+	 */
+	if (!sched_feat(SIS_UTIL) || env->idle == CPU_NEWLY_IDLE)
+		return;
+
+	llc_weight = per_cpu(sd_llc_size, env->dst_cpu);
+	if (env->sd->span_weight != llc_weight)
+		return;
+
+	sd_share = rcu_dereference(per_cpu(sd_llc_shared, env->dst_cpu));
+	if (!sd_share)
+		return;
+
+	/*
+	 * The number of CPUs to search drops as sum_util increases; when
+	 * sum_util reaches ~85% (imbalance_pct 117) the scan stops.
+	 */
+	x = sum_util;
+	do_div(x, llc_weight);
+
+	pct = env->sd->imbalance_pct;
+	tmp = x * x * pct * pct;
+	do_div(tmp, 10000 * SCHED_CAPACITY_SCALE);
+	tmp = min_t(long, tmp, SCHED_CAPACITY_SCALE);
+	y = SCHED_CAPACITY_SCALE - tmp;
+
+	y *= llc_weight;
+	do_div(y, SCHED_CAPACITY_SCALE);
+	if ((int)y != READ_ONCE(sd_share->nr_idle_scan))
+		WRITE_ONCE(sd_share->nr_idle_scan, (int)y);
+}
+
 static inline void update_sd_lb_stats(struct lb_env *env, struct sd_lb_stats *sds)
 {
 	struct sched_domain *child = env->sd->child;
@@ -10596,6 +10660,8 @@ next_group:
 	    sds->total_capacity * 1024 < sds->total_util *
 			sched_capacity_margin_up[group_first_cpu(sds->local)])
 		set_sd_overutilized(env->sd->parent);
+
+	update_idle_cpu_scan(env, sds->total_util);
 }
 
 /**
