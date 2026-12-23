@@ -71,15 +71,15 @@
  */
 #define AW8624_GAIN_FULL 0x80
 /*
- * Perceptual tier gains (kept below 0x80 so strong effects never overdrive
+ * Perceptual tier gains (capped below 0x80 so strong effects never overdrive
  * the LRA and battery-voltage compensation has clean non-clipping headroom):
- *   LIGHT  (0x3fff) -> 0x4C (59%, clearer soft taps)
- *   MEDIUM (0x5fff) -> 0x74 (91%, firmer Back Gesture & UI CLICK/TICK)
- *   STRONG (0x7fff) -> 0x7C (97%, stronger notification/ring without clipping)
+ *   LIGHT  (0x3fff) -> 0x44 (53%)
+ *   MEDIUM (0x5fff) -> 0x6C (84%, +12.5% firmer Back Gesture & UI CLICK/TICK)
+ *   STRONG (0x7fff) -> 0x74 (91%, -9.4% softer ceiling eliminating harshness)
  */
-#define AW8624_GAIN_LIGHT 0x4C
-#define AW8624_GAIN_MEDIUM 0x74
-#define AW8624_GAIN_STRONG 0x7C
+#define AW8624_GAIN_LIGHT 0x44
+#define AW8624_GAIN_MEDIUM 0x6C
+#define AW8624_GAIN_STRONG 0x74
 #define AW8624_VMAX_REF_MV 3600
 
 #define OSC_CALIBRATION_T_LENGTH 5100000
