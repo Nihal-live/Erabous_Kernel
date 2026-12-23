@@ -448,6 +448,9 @@ struct aw8624 {
 	int effect_type;
 	int effect_id;
 	int test_val;
+	/* Runtime-tunable strength floor and minimum timed pulse (linux-surya). */
+	u32 gain_floor;
+	u32 min_on_ms;
 #endif
 };
 

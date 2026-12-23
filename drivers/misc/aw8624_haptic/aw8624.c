@@ -71,15 +71,14 @@
  */
 #define AW8624_GAIN_FULL 0x80
 /*
- * Perceptual tier gains (capped below 0x80 so strong effects never overdrive
- * the LRA and battery-voltage compensation has clean non-clipping headroom):
- *   LIGHT  (0x3fff) -> 0x44 (53%)
- *   MEDIUM (0x5fff) -> 0x6C (84%, +12.5% firmer Back Gesture & UI CLICK/TICK)
- *   STRONG (0x7fff) -> 0x74 (91%, -9.4% softer ceiling eliminating harshness)
+ * Strength mapping, modelled on linux-surya's AW8624 haptics work:
+ * the weakest non-zero request starts at gain_floor (half gain, 0x40)
+ * instead of near-silent levels, and ramps linearly to full scale (0x80)
+ * at MEDIUM magnitude and above. This keeps short clicks and ticks
+ * firmly felt without overdriving past 100%.
  */
-#define AW8624_GAIN_LIGHT 0x44
-#define AW8624_GAIN_MEDIUM 0x6C
-#define AW8624_GAIN_STRONG 0x74
+#define AW8624_GAIN_FLOOR 0x40
+#define AW8624_DEFAULT_MIN_ON_MS 25
 #define AW8624_VMAX_REF_MV 3600
 
 #define OSC_CALIBRATION_T_LENGTH 5100000
@@ -1328,25 +1327,18 @@ static int16_t aw8624_haptic_effect_strength(struct aw8624 *aw8624,
 					      u16 magnitude)
 {
 	u16 clamped;
+	u32 floor = min_t(u32, READ_ONCE(aw8624->gain_floor),
+			  AW8624_GAIN_FULL);
 
 	if (magnitude == 0) {
 		aw8624->level = 0;
-	} else if (magnitude <= AW8624_LIGHT_MAGNITUDE) {
-		aw8624->level = DIV_ROUND_CLOSEST(
-			(u32)magnitude * AW8624_GAIN_LIGHT,
-			AW8624_LIGHT_MAGNITUDE);
-	} else if (magnitude <= AW8624_MEDIUM_MAGNITUDE) {
-		aw8624->level = AW8624_GAIN_LIGHT + DIV_ROUND_CLOSEST(
-			(u32)(magnitude - AW8624_LIGHT_MAGNITUDE) *
-			(AW8624_GAIN_MEDIUM - AW8624_GAIN_LIGHT),
-			AW8624_MEDIUM_MAGNITUDE - AW8624_LIGHT_MAGNITUDE);
-	} else {
-		clamped = min_t(u16, magnitude, AW8624_STRONG_MAGNITUDE);
-		aw8624->level = AW8624_GAIN_MEDIUM + DIV_ROUND_CLOSEST(
-			(u32)(clamped - AW8624_MEDIUM_MAGNITUDE) *
-			(AW8624_GAIN_STRONG - AW8624_GAIN_MEDIUM),
-			AW8624_STRONG_MAGNITUDE - AW8624_MEDIUM_MAGNITUDE);
+		return 0;
 	}
+
+	clamped = min_t(u16, magnitude, AW8624_MEDIUM_MAGNITUDE);
+	aw8624->level = floor + DIV_ROUND_CLOSEST(
+		(u32)(AW8624_GAIN_FULL - floor) * clamped,
+		AW8624_MEDIUM_MAGNITUDE);
 	return 0;
 }
 
@@ -2440,6 +2432,8 @@ static int aw8624_haptic_chip_init(struct aw8624 *aw8624)
 
 	aw8624->activate_mode = aw8624->info.mode;
 	aw8624->ulevel = 128;
+	aw8624->gain_floor = AW8624_GAIN_FLOOR;
+	aw8624->min_on_ms = AW8624_DEFAULT_MIN_ON_MS;
 	aw8624->level = AW8624_GAIN_FULL;
 	aw8624->osc_cali_run = 0;
 	ret = aw8624_i2c_read(aw8624, AW8624_REG_WAVSEQ1, &reg_val);
@@ -2651,6 +2645,8 @@ static void aw8624_vibrator_work_routine(struct work_struct *work)
 			/*other mode */
 		}
 		if (timed) {
+			u32 min_on = READ_ONCE(aw8624->min_on_ms);
+
 			if (duration <= 0) {
 				duration = AW8624_DEFAULT_PLAYBACK_MS;
 				spin_lock_irqsave(&aw8624->input_dev->event_lock,
@@ -2660,6 +2656,9 @@ static void aw8624_vibrator_work_routine(struct work_struct *work)
 				spin_unlock_irqrestore(&aw8624->input_dev->event_lock,
 						       flags);
 			}
+			/* Short pulses are cut short by I2C setup; keep them felt. */
+			if (min_on && (u32)duration < min_on)
+				duration = min_on;
 			if (READ_ONCE(aw8624->state) &&
 			    !READ_ONCE(aw8624->suspended))
 				hrtimer_start(&aw8624->timer,
@@ -4582,6 +4581,64 @@ static ssize_t aw8624_recover_store(struct device *dev,
 
 static DEVICE_ATTR(recover, 0644, aw8624_recover_show, aw8624_recover_store);
 
+static ssize_t aw8624_gain_floor_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct aw8624 *aw8624 = dev_get_drvdata(dev);
+
+	return snprintf(buf, PAGE_SIZE, "0x%02x\n",
+			READ_ONCE(aw8624->gain_floor));
+}
+
+static ssize_t aw8624_gain_floor_store(struct device *dev,
+				       struct device_attribute *attr,
+				       const char *buf, size_t count)
+{
+	struct aw8624 *aw8624 = dev_get_drvdata(dev);
+	unsigned int val;
+	int rc;
+
+	rc = kstrtouint(buf, 0, &val);
+	if (rc < 0)
+		return rc;
+	if (val > AW8624_GAIN_FULL)
+		return -ERANGE;
+	WRITE_ONCE(aw8624->gain_floor, val);
+	return count;
+}
+
+static DEVICE_ATTR(gain_floor, 0644, aw8624_gain_floor_show,
+		   aw8624_gain_floor_store);
+
+static ssize_t aw8624_min_on_ms_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	struct aw8624 *aw8624 = dev_get_drvdata(dev);
+
+	return snprintf(buf, PAGE_SIZE, "%u\n",
+			READ_ONCE(aw8624->min_on_ms));
+}
+
+static ssize_t aw8624_min_on_ms_store(struct device *dev,
+				      struct device_attribute *attr,
+				      const char *buf, size_t count)
+{
+	struct aw8624 *aw8624 = dev_get_drvdata(dev);
+	unsigned int val;
+	int rc;
+
+	rc = kstrtouint(buf, 0, &val);
+	if (rc < 0)
+		return rc;
+	if (val > 250)
+		return -ERANGE;
+	WRITE_ONCE(aw8624->min_on_ms, val);
+	return count;
+}
+
+static DEVICE_ATTR(min_on_ms, 0644, aw8624_min_on_ms_show,
+		   aw8624_min_on_ms_store);
+
 static struct attribute *aw8624_vibrator_attributes[] = {
 	&dev_attr_reg.attr,
 	&dev_attr_ram.attr,
@@ -4612,6 +4669,8 @@ static struct attribute *aw8624_vibrator_attributes[] = {
 	&dev_attr_osc_save.attr,
 	&dev_attr_f0_save.attr,
 	&dev_attr_recover.attr,
+	&dev_attr_gain_floor.attr,
+	&dev_attr_min_on_ms.attr,
 	NULL
 };
 
