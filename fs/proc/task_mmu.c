@@ -1013,9 +1013,15 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
 #ifdef CONFIG_KSU_SUSFS_SUS_MAP
 	if (vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file))) {
 		/* Hide it from smaps, and leave it out of the smaps_rollup totals */
-		if (!rollup_mode)
+		if (!rollup_mode) {
+			m_cache_vma(m, vma);
 			return 0;
-		goto bypass_orig_flow;
+		}
+		if (!last_vma) {
+			m_cache_vma(m, vma);
+			return SEQ_SKIP;
+		}
+		goto skip_sus_map_walk;
 	}
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
 
@@ -1047,7 +1053,7 @@ static int show_smap(struct seq_file *m, void *v, int is_pid)
 	/* mmap_sem is held in m_start */
 	walk_page_vma(vma, smaps_walk_target_ops, mss);
 #ifdef CONFIG_KSU_SUSFS_SUS_MAP
-bypass_orig_flow:
+skip_sus_map_walk:
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
 
 	if (!rollup_mode) {

@@ -26,8 +26,7 @@
 
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 #include <linux/susfs_def.h>
-extern int susfs_get_data_path(struct path *path);
-extern bool susfs_is_inode_sus_path(struct inode *inode);
+extern __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode);
 #endif
 
 struct readdir_hide_ctx {
@@ -36,8 +35,6 @@ struct readdir_hide_ctx {
 	bool is_system_dir;
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	bool is_umounted_app;
-	struct path data_path;
-	bool has_data_path;
 #endif
 };
 
@@ -59,22 +56,11 @@ static inline void readdir_hide_init(struct readdir_hide_ctx *hctx,
 	hctx->sb = file->f_inode->i_sb;
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	hctx->is_umounted_app = susfs_is_current_proc_umounted_app();
-	hctx->has_data_path = false;
-	if (unlikely(hctx->is_umounted_app) &&
-	    hctx->sb->s_magic == FUSE_SUPER_MAGIC &&
-	    !susfs_get_data_path(&hctx->data_path)) {
-		hctx->has_data_path = true;
-		hctx->sb = hctx->data_path.dentry->d_inode->i_sb;
-	}
 #endif
 }
 
 static inline void readdir_hide_exit(struct readdir_hide_ctx *hctx)
 {
-#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-	if (unlikely(hctx->has_data_path))
-		path_put(&hctx->data_path);
-#endif
 }
 
 /*
