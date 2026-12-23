@@ -126,6 +126,31 @@ static ssize_t suspend_time_show(struct device *dev,
 	return snprintf(buf, PAGE_SIZE, "%llu\n", time_diff);
 }
 
+/*
+ * adrenoboost: 0 (off, stock behaviour) .. 3. Inflates the busy time fed to
+ * the TZ algorithm by 12.5% per step so the GPU ramps up sooner.
+ */
+static unsigned int adrenoboost;
+
+static ssize_t adrenoboost_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%u\n", adrenoboost);
+}
+
+static ssize_t adrenoboost_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val) || val > 3)
+		return -EINVAL;
+	adrenoboost = val;
+	return count;
+}
+
+static DEVICE_ATTR(adrenoboost, 0644, adrenoboost_show, adrenoboost_store);
+
 static DEVICE_ATTR(gpu_load, 0444, gpu_load_show, NULL);
 
 static DEVICE_ATTR(suspend_time, 0444,
@@ -135,6 +160,7 @@ static DEVICE_ATTR(suspend_time, 0444,
 static const struct device_attribute *adreno_tz_attr_list[] = {
 		&dev_attr_gpu_load,
 		&dev_attr_suspend_time,
+		&dev_attr_adrenoboost,
 		NULL
 };
 
@@ -370,6 +396,12 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 		return 0;
 	}
 #endif
+
+	if (adrenoboost && stats.busy_time) {
+		stats.busy_time += stats.busy_time * adrenoboost / 8;
+		if (stats.busy_time > stats.total_time)
+			stats.busy_time = stats.total_time;
+	}
 
 	priv->bin.total_time += stats.total_time;
 	priv->bin.busy_time += stats.busy_time;
