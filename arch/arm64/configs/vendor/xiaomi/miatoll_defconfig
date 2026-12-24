@@ -127,11 +127,10 @@ CONFIG_PREEMPT=y
 CONFIG_HZ_300=y
 CONFIG_DEFAULT_MMAP_MIN_ADDR=32768
 CONFIG_CMA=y
-# MADVISE-only THP: lets apps opt in to 2 MB pages without changing global
-# fault behavior. The 4.14 API fixes live in mm/huge_memory.c, mm/khugepaged.c
-# and fs/proc/task_mmu.c. Boot and runtime verified with thp_collapse_alloc.
-CONFIG_TRANSPARENT_HUGEPAGE=y
-CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y
+# MADVISE THP disabled after the 25 Dec pstore panic (bad page state followed
+# by Oops in zs_compact). Keep stock 4.14 behavior; opt-in 2 MB pages were not
+# stable under memory pressure.
+# CONFIG_TRANSPARENT_HUGEPAGE is not set
 CONFIG_ZSMALLOC=y
 CONFIG_BALANCE_ANON_FILE_RECLAIM=y
 CONFIG_SECCOMP=y
@@ -413,9 +412,6 @@ CONFIG_FW_LOADER_USER_HELPER_FALLBACK=y
 CONFIG_REGMAP_WCD_IRQ=y
 CONFIG_DMA_CMA=y
 CONFIG_ZRAM=y
-# Content-based dedup for zRAM (use_dedup sysfs). Verified on device:
-# ~10 MiB metadata avoids ~51 MiB of duplicate compressed pages, net saving.
-CONFIG_ZRAM_DEDUP=y
 CONFIG_SWAP=y
 CONFIG_BLK_DEV_LOOP=y
 CONFIG_BLK_DEV_LOOP_MIN_COUNT=16
