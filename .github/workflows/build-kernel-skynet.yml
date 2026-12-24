@@ -97,7 +97,7 @@ on:
       ksu_repo:
         description: "SukiSU Git repository URL (default is the GitLab source)"
         type: string
-        default: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
+        default: "https://git.nya.shirkneko.top:20003/shirkneko/SukiSU"
   # Manual-only: no push trigger. Every run is a deliberate "build this now"
   # decision, so a successful one publishes a release unless release = none (see the
   # "Publish Erabous Kernel per-version release" step).
@@ -112,7 +112,7 @@ permissions:
   contents: write
 
 env:
-  KSU_REPO: ${{ github.event.inputs.ksu_repo || 'https://git.zako.shirkneko.top:20004/shirkneko/SukiSU' }}
+  KSU_REPO: ${{ github.event.inputs.ksu_repo || 'https://git.nya.shirkneko.top:20003/shirkneko/SukiSU' }}
   KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin' }}
   # Use the requested display label rather than the kernel workflow branch.
   KSU_BUILD_REF: izuna

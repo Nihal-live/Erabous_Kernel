@@ -47,7 +47,7 @@ else
     KERNEL_DIR="$REPO_ROOT/kernel"
 fi
 
-KSU_REPO="${KSU_REPO:-https://git.zako.shirkneko.top:20004/shirkneko/SukiSU}"
+KSU_REPO="${KSU_REPO:-https://git.nya.shirkneko.top:20003/shirkneko/SukiSU}"
 # builtin provides the manual inline hooks used by this 4.14 port. The branch
 # moves; set KSU_REF to a validated full commit for reproducible releases.
 KSU_REF="${KSU_REF:-builtin}"
