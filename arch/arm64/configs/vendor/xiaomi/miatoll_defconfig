@@ -864,9 +864,9 @@ CONFIG_CC_STACKPROTECTOR_STRONG=y
 CONFIG_AUDIT=y
 CONFIG_PROFILING=y
 CONFIG_DEBUG_KERNEL=y
-# DEBUG_FS exposes /sys/kernel/debug/wakeup_sources for deep-sleep diagnosis
-# and enables KGSL/UFS debugfs helpers. Root-only; no runtime cost when unused.
-CONFIG_DEBUG_FS=y
+# DEBUG_FS disabled: enabling it caused a boot panic in dwc3_remove ->
+# debugfs_remove_recursive (NULL dentry) on this 4.14 tree.
+# CONFIG_DEBUG_FS is not set
 # Standard KSM for MADV_MERGEABLE pages only (low-risk RAM dedup).
 # UKSM is not present in this 4.14 tree and was intentionally not ported.
 CONFIG_KSM=y
