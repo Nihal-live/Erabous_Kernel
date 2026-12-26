@@ -11,6 +11,9 @@ TANGGAL=$(date +"%Y%m%d-%H")
 export ARCH=arm64
 export KBUILD_BUILD_HOST=android-build
 export KBUILD_BUILD_USER="bagaasadit"
+# Deterministic build timestamp: without this, generated compile.h/UTS_VERSION
+# changes every run and breaks ccache hits on files that embed it.
+export KBUILD_BUILD_TIMESTAMP="${KBUILD_BUILD_TIMESTAMP:-Sat Dec 26 00:00:00 UTC 2026}"
 
 # ---------------------------------------------------------------------------
 # Host prerequisites. Check them here, before anything is downloaded, so a
@@ -143,7 +146,7 @@ ccache -M "${CCACHE_MAXSIZE:-8G}" >/dev/null 2>&1
 export CCACHE_COMPILERCHECK=content
 # The kernel embeds __DATE__/__TIME__ and build paths; letting those
 # invalidate entries defeats the cache for no gain in correctness here.
-export CCACHE_SLOPPINESS="time_macros,include_file_mtime,include_file_ctime,modules_install"
+export CCACHE_SLOPPINESS="time_macros,include_file_mtime,include_file_ctime,modules_install,file_macro,locale,clang_index_store"
 # Do not fold the build directory into the hash: the checkout path differs
 # between the runner and a local build.
 export CCACHE_NOHASHDIR=1
