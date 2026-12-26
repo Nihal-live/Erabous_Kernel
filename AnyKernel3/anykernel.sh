@@ -130,7 +130,7 @@ ui_print "  ║        ERABOUS  KERNEL        ║";
 ui_print "  ╚═══════════════════════════════╝";
 ui_print "  Device     : miatoll (A11 - A17)";
 ui_print "  Kernel     : Linux 4.14.357 (5.15.207)";
-ui_print "  Root       : SukiSU-Nova + SUSFS + KPM";
+ui_print "  Root       : none (clean base)";
 ui_print "  Maintainer : Nihal-live";
 ui_print "  ─────────────────────────────────";
 ui_print " ";
@@ -166,7 +166,7 @@ if [ -n "$BK_DIR" ]; then
 else
 	ui_print "  Done. (No backup was saved.)";
 fi;
-ui_print "  Reboot, then install the SukiSU-Nova manager.";
+ui_print "  Reboot to system.";
 ui_print " ";
 
 ## end install

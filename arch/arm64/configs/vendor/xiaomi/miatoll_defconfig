@@ -47,8 +47,7 @@ CONFIG_BLK_DEV_INITRD=y
 # CONFIG_RD_XZ is not set
 # CONFIG_RD_LZO is not set
 CONFIG_RD_LZ4=y
-# KPM (SukiSU-Nova) selects KALLSYMS + KALLSYMS_ALL: KernelPatch resolves
-# kernel symbols by name at runtime. Stated explicitly so the config is honest.
+# Kernel symbols are resolved by name at runtime for diagnostics.
 CONFIG_KALLSYMS=y
 CONFIG_KALLSYMS_ALL=y
 CONFIG_LD_DEAD_CODE_DATA_ELIMINATION=y
@@ -847,32 +846,6 @@ CONFIG_UTS_NS=y
 
 # Required by PSTORE_FTRACE
 
-# SukiSU-Nova `builtin` (SUSFS inline hook mode).
-# CONFIG_KSU_SUSFS selects the inline hook backend. The current builtin
-# driver provides CONFIG_KSU_SUSFS_INLINE_HOOK and enables it by default.
-# KPROBES likewise stays off: the hooks are explicit call sites in fs/exec.c,
-# fs/open.c, fs/stat.c, fs/read_write.c, kernel/sys.c, kernel/reboot.c and
-# drivers/input/input.c, guarded by CONFIG_KSU_SUSFS.
-CONFIG_KSU=y
-# KPM on current builtin is not yet validated for this 4.14 kernel.
-# CONFIG_KPM is not set
-# SUSFS kernel-side addon (version: SUSFS_VERSION in include/linux/susfs.h). Same set as the sibling branch: every
-# feature is stated explicitly rather than inherited from the Kconfig
-# defaults, so what ships is visible here and survives savedefconfig.
-# TRY_UMOUNT / SUS_MEMFD are intentionally not enabled.
-CONFIG_KSU_SUSFS=y
-CONFIG_KSU_SUSFS_SUS_PATH=y
-CONFIG_KSU_SUSFS_SUS_MOUNT=y
-CONFIG_KSU_SUSFS_SUS_KSTAT=y
-CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-CONFIG_KSU_SUSFS_ENABLE_LOG=y
-CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
-CONFIG_KSU_SUSFS_SUS_MAP=y
-CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
-CONFIG_KSU_SUSFS_SUS_SU=y
-
 # NoMount VFS path redirection subsystem (maxsteeel/nomount).
 # Legacy kernel (< 5.10), so it is built in rather than loaded as an LKM.
 # CONFIG_KEYS is required: the userspace `nm` tool talks to the kernel
@@ -969,15 +942,13 @@ CONFIG_DEFAULT_BBR=y
 # && PERF_EVENTS. UPROBE_EVENTS alone satisfies it, so KPROBES and
 # KPROBE_EVENTS stay off on purpose:
 #
-#   * BakaSU's inline hook (CONFIG_KSU_SUSFS) needs no kprobes at all: every
-#     hook is an explicit call site, and the defconfig states CONFIG_KSU_SUSFS
-#     explicitly, so nothing here can silently flip KernelSU into its
-#     tracepoint (GKI2-only) or manual/kprobe hook mode.
+#   * No kernel root/hook driver is enabled in this clean base, so KPROBES
+#     are not needed.
 #   * kernel/trace/trace_probe.h supplies static inline stubs for
 #     trace_kprobe_ftrace()/trace_kprobe_error_injectable() when
 #     CONFIG_KPROBE_EVENTS is off, so bpf_trace.c still links.
 #   * attaching a BPF_PROG_TYPE_KPROBE program is refused with -EINVAL, which
-#     is the intended answer on a kernel with the inline SUSFS hook.
+#     is the intended answer on this kernel.
 #
 # bpf_snprintf() calls bstr_printf(), which is compiled out unless
 # BINARY_PRINTF is set; TRACING selects it, but it is stated here anyway so an
@@ -1005,7 +976,7 @@ CONFIG_BPF_JIT_DEFAULT_ON=y
 # BPF_UNPRIV_DEFAULT_OFF makes sysctl_unprivileged_bpf_disabled default to 2
 # (permanently off) rather than 0, which is what GKI and Android ship. Nothing
 # on this device uses the unprivileged bpf() path: bpfloader, netd and
-# KernelSU all run as root. Leaving it open is a JIT-spray surface on a kernel
+# system daemons all run as root. Leaving it open is a JIT-spray surface on a kernel
 # where the interpreter is compiled out (BPF_JIT_ALWAYS_ON), so a JIT refusal
 # is a hard program-load failure, not a fallback.
 #

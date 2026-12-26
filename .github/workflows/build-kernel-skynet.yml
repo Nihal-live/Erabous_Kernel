@@ -1,192 +1,80 @@
-# Erabous Kernel CI (skynet patches) — miatoll (SM7125 / atoll), arm64, 4.14
+# Erabous Kernel CI (clean base) — miatoll (SM7125 / atoll), arm64, Linux 4.14
 #
-# SEPARATE copy of build-kernel.yml: same build, plus patches/*.patch applied inside the
-# runner before building. The repo files are never modified or committed back, and the
-# main workflow (build-kernel.yml) is untouched. Releases default to "test" (own
-# <version>-test tag, never Latest, README/CHANGELOG not touched).
-#
-# Built standalone on main (SukiSU-Nova builtin + SUSFS, KPM optional and off by default):
-#   * Manual-only: workflow_dispatch is the sole trigger, no push trigger.
-#     Every successful run publishes a release automatically (unless release = none).
-#   * Derives version dynamically from CONFIG_LOCALVERSION and publishes each
-#     version on its own dedicated release page (releases/tag/<version>) with
-#     per-version changelog (CHANGELOG.md plus the preserved upstream
-#     ORIGINAL_CHANGELOG.md) & SHA-256 checksums.
-#   * SukiSU is NOT vendored: drivers/kernelsu is a symlink to
-#     ../KernelSU/kernel, and the driver is cloned from GitLab builtin by
-#     scripts/ksu-nova-erabous-setup.sh.
-#   * KPM: build.sh injects the KernelPatch payload into the built Image
-#     (kpm_inject); the verify step checks it actually happened.
-#   * Upstream credits & full GPLv2 commit history preserved.
-#   * toolchain is Neutron Clang -> cached between runs and verified for
-#     Polly support *before* a multi-hour build starts, because
-#     CONFIG_LLVM_POLLY=y makes kbuild pass ~14 -mllvm -polly* flags
-#   * ccache is restored AND saved even when the build fails, so failed
-#     iterations still make progress
-#   * artifact upload fails loudly if the zip is missing instead of
-#     silently "warning"
-name: Erabous Kernel CI (skynet patches)
+# Clean, KernelSU/SUSFS/KPM-free build for the a16_base branch.
+#   * Manual-only (workflow_dispatch).
+#   * Applies patches/*.patch in the runner only (never committed back).
+#   * Builds with Neutron Clang (cached), ThinLTO + Polly.
+#   * Uploads the AnyKernel3 zip as an artifact, and optionally publishes a
+#     GitHub Release (release = test / prerelease / stable).
+name: Erabous Kernel CI (clean base)
 
 on:
-  # manual runs, with the toolchain tag overridable for testing a bump
   workflow_dispatch:
     inputs:
-      manager:
-        description: "Manager: upstream = official experimental arm64 CI APK (signature checked, version match not guaranteed) | tree/link = explicitly trust selected APK | none = kernel only"
+      release:
+        description: "Release: none = artifact only | test = <version>-test | prerelease | stable"
         type: choice
         default: none
         options:
-          - upstream
-          - tree
-          - link
           - none
-      manager_probe:
-        description: "Diagnostic only: verify repository manager APKs without building"
-        type: boolean
-        default: false
-      manager_apk_url:
-        description: "Direct APK URL (only for manager = link)"
-        default: ""
-      release:
-        description: "Release: stable = normal | test = separate <version>-test release, never Latest | prerelease = marked pre-release | none = artifact only, no release"
-        type: choice
-        default: test
-        options:
           - test
           - prerelease
           - stable
-          - none
-      kpm:
-        description: "KPM: off = not built (default) | on = built + KernelPatch payload injected | stubs = built without the payload (to bisect a bootloop)"
-        type: choice
-        default: "off"
-        options:
-          - "off"
-          - "on"
-          - stubs
       version_name:
-        description: "Version override (e.g. v1.1.0) for uname, tag, zip name and changelog; empty = CONFIG_LOCALVERSION from the defconfig"
+        description: "Version override (e.g. v1.2.0); empty = CONFIG_LOCALVERSION from defconfig"
         default: ""
       neutron_tag:
         description: "Neutron Clang release tag"
         default: "06092026"
       clean_ccache:
-        description: "Ignore the compiler cache (cold build, slower; use when you suspect a stale cache)"
-        type: boolean
-        default: false
-      inspect:
-        description: "Run the patch_linux Image inspection (diagnostics for bootloops; adds a step summary and an artifact)"
+        description: "Ignore the compiler cache (cold build)"
         type: boolean
         default: false
       haptics_test:
-        description: "Run the aw8624 haptics self-test before building (turn off to save a step)"
+        description: "Run the aw8624 haptics self-test before building"
         type: boolean
         default: true
-      strict_verify:
-        description: "Fail the build when the SUSFS / KPM config checks fail (turn off to still get a zip for testing)"
-        type: boolean
-        default: true
-      push_logs:
-        description: "On failure, push the build log to the build-logs branch (off = run artifact only)"
-        type: boolean
-        default: true
-      ksu_ref:
-        description: "SukiSU ref: builtin (manual inline hooks) | another branch/tag | pinned commit"
-        type: string
-        default: builtin
-      ksu_repo:
-        description: "SukiSU Git repository URL (default is the GitLab source)"
-        type: string
-        default: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
-  # Manual-only: no push trigger. Every run is a deliberate "build this now"
-  # decision, so a successful one publishes a release unless release = none (see the
-  # "Publish Erabous Kernel per-version release" step).
 
-# one build per ref; a new manual run cancels a run already in progress
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# contents:write is required by the "push logs to build-logs" step
 permissions:
   contents: write
 
 env:
-  KSU_REPO: ${{ github.event.inputs.ksu_repo || 'https://git.zako.shirkneko.top:20004/shirkneko/SukiSU' }}
-  KSU_REF: ${{ github.event.inputs.ksu_ref || 'builtin' }}
-  # Use the requested display label rather than the kernel workflow branch.
-  KSU_BUILD_REF: izuna
   NEUTRON_TAG: ${{ github.event.inputs.neutron_tag || '06092026' }}
   NEUTRON_DIR: /home/runner/neutron-clang
   CCACHE_MAXSIZE: 4G
   CCACHE_COMPRESSLEVEL: 1
   KBUILD_BUILD_USER: bagaasadit
   KBUILD_BUILD_HOST: builder
-  # KPM (input "kpm"): off = CONFIG_KPM removed from the defconfig for this run, no payload;
-  # on = CONFIG_KPM=y + payload injected; stubs = CONFIG_KPM=y, no payload.
-  # Empty KPM_PATCH_URL = build.sh uses its built-in download URLs.
-  KPM_MODE: ${{ github.event.inputs.kpm || 'off' }}
-  KPM_PATCH_URL: ""
-  KPM_PATCH: ${{ github.event.inputs.kpm == 'on' && '1' || '0' }}
-  # Upstream selects the official experimental manager CI release; the APK is
-  # checked against the selected driver's trusted keys before compilation.
-  MANAGER_CHOICE: ${{ github.event.inputs.manager || 'none' }}
-  MANAGER_APK_URL: ${{ github.event.inputs.manager_apk_url || '' }}
-  MANAGER_APK_DIR: manager
-  # Release (input "release"): none = no GitHub Release / CHANGELOG / README update, artifact only;
-  # test = own tag <version>-test, never Latest; prerelease = marked pre-release, README/CHANGELOG untouched
   SKIP_RELEASE: ${{ github.event.inputs.release == 'none' && 'true' || 'false' }}
   RELEASE_LABEL: ${{ github.event.inputs.release == 'test' && 'test' || '' }}
   PRERELEASE: ${{ github.event.inputs.release == 'prerelease' && 'true' || 'false' }}
 
 jobs:
-  manager-probe:
-    if: ${{ inputs.manager_probe == true }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install verification tools
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y --no-install-recommends aapt apksigner
-      - name: Verify manager APKs
-        run: |
-          set -uo pipefail
-          git clone --quiet --depth 1 --branch builtin https://github.com/Nihal-live/SukiSU-Nova.git "$RUNNER_TEMP/driver"
-          FAILED=false
-          for APK in manager/*.apk; do
-            if RESULT="$(python3 scripts/manager_apk.py verify-apk "$APK" "$RUNNER_TEMP/driver" --custom 2>&1)"; then
-              echo "$(basename "$APK"): $RESULT"
-            else
-              echo "::warning::$(basename "$APK"): $RESULT"
-              FAILED=true
-            fi
-          done
-          [ "$FAILED" = false ]
   build:
-    if: ${{ inputs.manager_probe != true }}
-    name: Build Erabous Kernel + skynet patches (miatoll, arm64, SukiSU-Nova + SUSFS)
+    name: Build Erabous Kernel (miatoll, clean base)
     runs-on: ubuntu-24.04
-    # LTO + Polly on a 4 vCPU runner is slow; 6h is the GitHub maximum
     timeout-minutes: 360
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Applies patches/*.patch (01 defconfig, 02 sched/GPU) in name order, in the runner
-      # only. Runs before "Show build inputs" so that step's CONFIG_LOCALVERSION /
-      # CONFIG_KPM edits land on top of the patched defconfig. Every patch is checked
-      # first, so a mismatch fails here in seconds and changes nothing.
-      - name: Apply skynet CTS/Lens patches
+      - name: Apply skynet patches
         run: |
           set -euo pipefail
           shopt -s nullglob
           PATCHES=(patches/*.patch)
-          [ ${#PATCHES[@]} -gt 0 ] || { echo "::error::no patches/*.patch found (commit them to the repo)"; exit 1; }
+          if [ ${#PATCHES[@]} -eq 0 ]; then
+            echo "no patches/*.patch; continuing with clean tree"
+            exit 0
+          fi
           for P in "${PATCHES[@]}"; do
             echo "== check $P"
-            git apply --check --verbose "$P" || { echo "::error::$P does not apply to this tree"; exit 1; }
+            git apply --check --verbose "$P" || { echo "::error::$P does not apply"; exit 1; }
           done
           for P in "${PATCHES[@]}"; do
             echo "== apply $P"
@@ -203,9 +91,6 @@ jobs:
           VERSION_NAME: ${{ github.event.inputs.version_name || '' }}
         run: |
           DEFCONFIG=arch/arm64/configs/vendor/xiaomi/miatoll_defconfig
-          # version_name override: rewrite CONFIG_LOCALVERSION in the actual
-          # defconfig before anything reads it, so the override reaches the
-          # real kernel build (uname) too, not just this run's release metadata.
           if [ -n "${VERSION_NAME:-}" ]; then
             NEW_LOCALVER="-Erabous-${VERSION_NAME}"
             if grep -q '^CONFIG_LOCALVERSION=' "$DEFCONFIG"; then
@@ -213,21 +98,11 @@ jobs:
             else
               echo "CONFIG_LOCALVERSION=\"${NEW_LOCALVER}\"" >> "$DEFCONFIG"
             fi
-            echo "version_name override: using ${VERSION_NAME} for this run (CONFIG_LOCALVERSION set to ${NEW_LOCALVER})"
           fi
-          # kpm input: rewrite CONFIG_KPM in the defconfig before anything reads it.
-          sed -i '/^CONFIG_KPM=/d;/^# CONFIG_KPM is not set/d' "$DEFCONFIG"
-          if [ "${KPM_MODE:-off}" = "off" ]; then
-            echo "# CONFIG_KPM is not set" >> "$DEFCONFIG"
-          else
-            echo "CONFIG_KPM=y" >> "$DEFCONFIG"
-          fi
-          echo "kpm = ${KPM_MODE:-off}: $(grep -E '^(# )?CONFIG_KPM' "$DEFCONFIG")"
           LOCALVER=$(sed -n 's/^CONFIG_LOCALVERSION=//p' "$DEFCONFIG" | tr -d '"')
           ERABOUS_VER=${LOCALVER#-Erabous-}
           [ -n "$ERABOUS_VER" ] || ERABOUS_VER="unknown"
           echo "ERABOUS_VER=${ERABOUS_VER}" >> "$GITHUB_ENV"
-          echo "EXPECTED_REL=5.15.207${LOCALVER}" >> "$GITHUB_ENV"
           {
             echo "## Erabous Kernel ${ERABOUS_VER} build inputs"
             echo
@@ -241,19 +116,13 @@ jobs:
             echo "| localversion | \`${LOCALVER}\` |"
             echo "| erabous_ver | \`${ERABOUS_VER}\` |"
             echo "| neutron tag | \`${NEUTRON_TAG}\` |"
-            echo "| kpm | \`${KPM_MODE:-off}\` |"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
                       /usr/share/swift /opt/hostedtoolcache/CodeQL \
-                      /usr/local/share/boost 2>/dev/null || true
-          # apksigner uses Java. Deleting an installed JDK makes apt think the
-          # package is present while its executables are missing.
-          if [ "$MANAGER_CHOICE" = none ]; then
-            sudo rm -rf /usr/lib/jvm 2>/dev/null || true
-          fi
+                      /usr/local/share/boost /usr/lib/jvm 2>/dev/null || true
           df -h /
 
       - name: Install build dependencies
@@ -262,20 +131,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang lld llvm zip ccache pigz zstd bc bison flex \
             libssl-dev libelf-dev lz4 lzop
-          echo "--- fallback toolchain (only used if Neutron is unreachable) ---"
-          clang --version | head -1
-          ld.lld --version | head -1
-
-      - name: Install manager APK verification tools
-        id: manager_tools
-        if: env.MANAGER_CHOICE != 'none'
-        continue-on-error: true
-        run: |
-          sudo apt-get install -y --no-install-recommends aapt apksigner
-          command -v aapt
-          command -v apksigner
-          java -version
-          apksigner version
 
       - name: Restore Neutron Clang
         id: neutron-cache
@@ -293,16 +148,12 @@ jobs:
           else
             TAR="/tmp/neutron-clang-${NEUTRON_TAG}.tar.zst"
             URL="https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/${NEUTRON_TAG}/neutron-clang-${NEUTRON_TAG}.tar.zst"
-            echo "Downloading $URL"
             curl -fL --retry 5 --retry-delay 5 --connect-timeout 20 -o "$TAR" "$URL"
             rm -rf "$NEUTRON_DIR"; mkdir -p "$NEUTRON_DIR"
-            tar --use-compress-program=unzstd -xf "$TAR" -C "$NEUTRON_DIR" \
-              || tar -I zstd -xf "$TAR" -C "$NEUTRON_DIR"
+            tar --use-compress-program=unzstd -xf "$TAR" -C "$NEUTRON_DIR" || tar -I zstd -xf "$TAR" -C "$NEUTRON_DIR"
             rm -f "$TAR"
-            # some releases nest everything under a top-level directory
             if [ ! -x "$CLANG" ]; then
               FOUND=$(find "$NEUTRON_DIR" -maxdepth 4 -type f -name clang -path '*/bin/*' | head -1)
-              # $FOUND is <prefix>/bin/clang; NEUTRON_DIR must be <prefix>
               [ -n "$FOUND" ] && NEUTRON_DIR=$(dirname "$(dirname "$FOUND")")
               echo "NEUTRON_DIR=$NEUTRON_DIR" >> "$GITHUB_ENV"
               CLANG="$NEUTRON_DIR/bin/clang"
@@ -317,9 +168,6 @@ jobs:
       - name: Verify Polly support (fail fast)
         run: |
           set -euo pipefail
-          # CONFIG_LLVM_POLLY=y, so kbuild passes exactly these flags; an LLVM
-          # without Polly (or with renamed pass options) fails here in seconds
-          # instead of 20+ minutes into the build.
           POLLY_FLAGS="
             -mllvm -polly
             -mllvm -polly-ast-use-context
@@ -334,22 +182,8 @@ jobs:
             -mllvm -polly-run-dce"
           printf 'int probe(int a, int b) { return a * b + 1; }\n' > /tmp/polly-probe.c
           # shellcheck disable=SC2086
-          if ! "$NEUTRON_DIR/bin/clang" -target aarch64-linux-gnu -O2 $POLLY_FLAGS \
-                 -c /tmp/polly-probe.c -o /tmp/polly-probe.o 2>/tmp/polly-probe.err; then
-            echo "::error::This Neutron build does not accept the Polly flags required by CONFIG_LLVM_POLLY"
-            sed -n '1,40p' /tmp/polly-probe.err
-            {
-              echo "## Polly probe failed"
-              echo
-              echo '```'
-              sed -n '1,40p' /tmp/polly-probe.err
-              echo '```'
-              echo
-              echo "Fix: bump \`neutron_tag\` (workflow_dispatch input) or set"
-              echo "\`CONFIG_LLVM_POLLY\` off in \`vendor/xiaomi/miatoll_defconfig\`."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+          "$NEUTRON_DIR/bin/clang" -target aarch64-linux-gnu -O2 $POLLY_FLAGS \
+            -c /tmp/polly-probe.c -o /tmp/polly-probe.o
           echo "Polly flag set accepted"
 
       - name: Save Neutron Clang
@@ -366,488 +200,28 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
-          # Unique snapshots let successful and failed builds refresh cached objects.
           key: ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-${{ hashFiles('arch/arm64/configs/vendor/xiaomi/miatoll_defconfig', 'build.sh', 'Makefile') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-${{ hashFiles('arch/arm64/configs/vendor/xiaomi/miatoll_defconfig', 'build.sh', 'Makefile') }}-
             ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-
-
-      - name: Set up SukiSU-Nova
-        run: |
-          set -euo pipefail
-          # Preserve setup errors even when compilation has not started.
-          if bash scripts/ksu-nova-erabous-setup.sh 2>&1 | tee "$RUNNER_TEMP/ksu-setup.log"; then
-            :
-          else
-            msg="$(grep -E '^\[ksu-(nova|builtin)\] ERROR:' "$RUNNER_TEMP/ksu-setup.log" | tail -1 || true)"
-            echo "::error::SukiSU setup failed: ${msg:-see setup log in the failure report.}"
-            exit 1
-          fi
-          echo "KSU_COMMIT=$(git -C KernelSU log -1 --format=%h)" >> "$GITHUB_ENV"
-          # build.sh invokes setup again. Freeze the resolved ref so a moving
-          # branch cannot replace the signer-pinned source before compilation.
-          echo "KSU_REF=$(git -C KernelSU rev-parse HEAD)" >> "$GITHUB_ENV"
-          echo "::notice::SukiSU resolved commit: $(git -C KernelSU rev-parse HEAD)"
-          test -e drivers/kernelsu/Makefile || {
-            echo "::error::drivers/kernelsu is not a usable symlink to ../KernelSU/kernel"
-            exit 1
-          }
-      # TEMPORARY diagnostic (read-only, never fails the run): shows which
-      # avc_spoof / selinux_hide code the pinned SukiSU-Nova commit really has.
-      # Output goes to the log AND the run's step summary. Remove it afterwards.
-      - name: Inspect Nova features (C1)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        shell: bash
-        run: |
-          set +e
-          {
-            echo "## C1: SukiSU-Nova feature inspection"
-            echo "pinned commit: $(git -C KernelSU rev-parse HEAD)"
-            echo
-            echo "### kernel/feature/ listing"
-            echo '```'
-            ls -la KernelSU/kernel/feature/ 2>&1
-            echo '```'
-            echo "### avc_spoof / selinux_hide / feature-handler references"
-            echo '```'
-            grep -rn "avc_spoof\|selinux_hide\|register_feature_handler\|KSU_FEATURE_" KernelSU/kernel 2>/dev/null | head -80
-            echo '```'
-            echo "### feature objects in the KSU Makefile / Kbuild"
-            echo '```'
-            grep -n "feature/\|KPROBES\|KSU_MANUAL_HOOK\|KSU_SUSFS" KernelSU/kernel/Makefile KernelSU/kernel/Kbuild KernelSU/kernel/Kconfig 2>&1 | head -80
-            echo '```'
-            echo "### avc_spoof.c (first 150 lines, if present)"
-            echo '```c'
-            sed -n 1,150p KernelSU/kernel/feature/avc_spoof.c 2>&1
-            echo '```'
-            echo "### selinux_hide*.c (first 120 lines, if present)"
-            echo '```c'
-            for f in KernelSU/kernel/feature/selinux_hide*.c; do echo "// ---- $f"; sed -n 1,120p "$f" 2>&1; done
-            echo '```'
-            echo "### slow_avc_audit in this tree (security/selinux/avc.c)"
-            echo '```c'
-            grep -n "slow_avc_audit\|susfs_\|ksu_" security/selinux/avc.c 2>&1 | head -40
-            echo '```'
-            echo "### SELinux/AVC related KSU/SUSFS symbols in the tree"
-            echo '```'
-            grep -rn "CONFIG_KSU_SUSFS_ENABLE_LOG\|AVC_LOG_SPOOF\|CONFIG_KPROBES" arch/arm64/configs/vendor/xiaomi/miatoll_defconfig include/linux/susfs*.h fs/susfs.c 2>&1 | head -20
-            echo '```'
-          } 2>&1 | tee c1_nova_features.txt >> "$GITHUB_STEP_SUMMARY"
-          cat c1_nova_features.txt
-
-      - name: Upload C1 log (artifact)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: c1-nova-features
-          path: c1_nova_features.txt
-          if-no-files-found: ignore
-
-      - name: Fetch, verify and pin manager APK
-        id: manager_prepare
-        if: env.MANAGER_CHOICE != 'none'
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          APKS=()
-          case "$MANAGER_CHOICE" in
-            upstream)
-              # This rolling CI manager is experimental and is not claimed to
-              # correspond to the driver commit. Its key must already be trusted.
-              curl -fsSL --retry 3 --max-time 120 --proto '=https' --proto-redir '=https' \
-                https://codeberg.org/api/v1/repos/zako_nya/SukiSU/releases/tags/manager-ci \
-                -o "$RUNNER_TEMP/manager-release.json"
-              URL="$(python3 scripts/manager_apk.py pick-release "$RUNNER_TEMP/manager-release.json")"
-              curl -fL --retry 3 --max-time 240 --proto '=https' --proto-redir '=https' \
-                -o "$RUNNER_TEMP/SukiSU-Nova-Manager.apk" "$URL"
-              APKS=("$RUNNER_TEMP/SukiSU-Nova-Manager.apk")
-              echo '::warning::Official manager CI is experimental; runtime compatibility with this driver is not guaranteed.'
-              ;;
-            link)
-              [[ "$MANAGER_APK_URL" == https://* ]] || { echo '::warning::manager=link needs a direct HTTPS APK URL'; exit 1; }
-              curl -fL --retry 3 --max-time 240 --proto '=https' --proto-redir '=https' \
-                -o "$RUNNER_TEMP/SukiSU-Nova-Manager.apk" "$MANAGER_APK_URL"
-              APKS=("$RUNNER_TEMP/SukiSU-Nova-Manager.apk")
-              ;;
-            tree)
-              shopt -s nullglob
-              APKS=("$MANAGER_APK_DIR"/*.apk)
-              [ "${#APKS[@]}" -gt 0 ] || { echo '::warning::manager=tree but no manager/*.apk exists'; exit 1; }
-              ;;
-            *) echo "::warning::unknown manager mode: $MANAGER_CHOICE"; exit 1 ;;
-          esac
-          PAIRS=()
-          CUSTOM_IDENTITIES=()
-          for APK in "${APKS[@]}"; do
-            EXTRA=()
-            if [ "$MANAGER_CHOICE" != upstream ]; then EXTRA=(--custom); fi
-            IDENTITY="$(python3 scripts/manager_apk.py verify-apk "$APK" KernelSU "${EXTRA[@]}" 2>"$RUNNER_TEMP/manager-verify-error.txt")" || {
-              ERROR="$(tr '\n' ' ' < "$RUNNER_TEMP/manager-verify-error.txt")"
-              echo "::warning::manager APK verification failed: $(basename "$APK"): $ERROR"
-              echo 'MANAGER_WARNING=true' >> "$GITHUB_ENV"
-              if [ "$MANAGER_CHOICE" = tree ]; then continue; else exit 1; fi
-            }
-            echo "Verified manager $(basename "$APK"), identity $IDENTITY"
-            if [ "$MANAGER_CHOICE" = upstream ]; then
-              PAIRS+=("$IDENTITY")
-            else
-              CUSTOM_IDENTITIES+=("$IDENTITY")
-            fi
-            if [ "$MANAGER_CHOICE" = tree ]; then
-              # Use the last verified APK in lexical order, never a rejected one.
-              cp "$APK" "$RUNNER_TEMP/SukiSU-Nova-Manager.apk"
-            fi
-          done
-          [ "$(( ${#PAIRS[@]} + ${#CUSTOM_IDENTITIES[@]} ))" -gt 0 ] || { echo '::warning::No manager APK passed verification'; exit 1; }
-          if [ "$MANAGER_CHOICE" = upstream ]; then
-            python3 scripts/manager_apk.py verify-upstream KernelSU "${PAIRS[0]}" || {
-              echo '::warning::official manager key does not match the selected driver'; exit 1;
-            }
-          else
-            # Only APKs explicitly selected and successfully verified are trusted.
-            if [ "${#CUSTOM_IDENTITIES[@]}" -gt 0 ]; then
-              python3 scripts/ksu-custom-manager-compat.py KernelSU "${CUSTOM_IDENTITIES[@]}"
-              echo "KSU_CUSTOM_IDENTITIES=${CUSTOM_IDENTITIES[*]}" >> "$GITHUB_ENV"
-              echo 'EXTRA_MANAGER_SIG=true' >> "$GITHUB_ENV"
-            fi
-          fi
-          APK_PATH="$RUNNER_TEMP/SukiSU-Nova-Manager.apk"
-          SHA="$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
-          {
-            echo "MANAGER_SELECTED=true"
-            echo "CUSTOM_APK_PATH=$APK_PATH"
-            echo "CUSTOM_APK_NAME=SukiSU-Nova-Manager.apk"
-            echo "NOVA_APK_SHA256=$SHA"
-          } >> "$GITHUB_ENV"
-          {
-            echo '### Verified manager APK'
-            echo "- Source: $MANAGER_CHOICE"
-            echo "- SHA-256: \`$SHA\`"
-            echo '- Signature and package were checked before the kernel build.'
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build kernel
         id: build
         run: |
           set -o pipefail
           chmod +x build.sh
-          # build.sh reuses $NEUTRON_DIR when bin/clang is present (no re-download)
-          # and skips the clone above because KernelSU/.git already exists
-          if ./build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"; then
-            :
-          else
-            grep -E 'fatal error:|error:|undefined (reference|symbol)|No rule to make target' "$RUNNER_TEMP/build.log" | head -20 | while IFS= read -r line; do
-              line="${line//'%'/'%25'}"
-              echo "::error::$line"
-            done || true
-            if ! grep -qE 'fatal error:|error:|undefined (reference|symbol)|No rule to make target' "$RUNNER_TEMP/build.log"; then
-              tail -15 "$RUNNER_TEMP/build.log" | while IFS= read -r line; do
-                line="${line//'%'/'%25'}"
-                echo "::error::$line"
-              done
-            fi
-            exit 1
-          fi
+          ./build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
 
-      - name: Check manager after build
-        id: manager_postcheck
-        if: success() && env.MANAGER_SELECTED == 'true'
-        run: |
-          set -u
-          failed=false
-          if [ "${EXTRA_MANAGER_SIG:-false}" = true ]; then
-            grep -q 'ERABOUS_CUSTOM_TRACKER' KernelSU/kernel/manager/throne_tracker.c || failed=true
-            grep -q 'ERABOUS_MULTI_MANAGER' KernelSU/kernel/extension/dynamic_manager.c || failed=true
-            grep -q 'ksu_dynamic_manager_verify_apk(candidate_path' KernelSU/kernel/manager/throne_tracker.c || failed=true
-            grep -q 'ERABOUS_CUSTOM_PACKAGE' KernelSU/kernel/manager/apk_sign.c || failed=true
-            for IDENTITY in $KSU_CUSTOM_IDENTITIES; do
-              PACKAGE="${IDENTITY%%:*}"
-              HASH="${IDENTITY##*:}"
-              grep -qF "\"$PACKAGE\"" KernelSU/kernel/manager/apk_sign.c || failed=true
-              grep -qF "$HASH" KernelSU/kernel/manager/apk_sign.c || failed=true
-            done
-          fi
-          echo "$NOVA_APK_SHA256  $CUSTOM_APK_PATH" | sha256sum -c - || failed=true
-          if [ "$failed" = true ]; then
-            echo '::warning::Manager verification failed after build; the APK will not be attached.'
-            echo 'MANAGER_SELECTED=false' >> "$GITHUB_ENV"
-            echo 'MANAGER_WARNING=true' >> "$GITHUB_ENV"
-          fi
-
-      # Diagnostics: ask patch_linux what it sees in the built Image (version,
-      # kallsyms, banner). Read-only, never fails the run. Output: step summary
-      # + artifact "patch-inspect".
-      - name: Inspect Image with patch_linux
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && github.event.inputs.inspect == 'true' }}
-        continue-on-error: true
-        run: |
-          mkdir -p "$RUNNER_TEMP/inspect"; cd "$RUNNER_TEMP/inspect"
-          PL=pl
-          for u in "${KPM_PATCH_URL:-}" \
-            "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU_patch/refs/heads/main/kpm/patch_linux" \
-            "https://raw.githubusercontent.com/ShirkNeko/SukiSU_patch/refs/heads/main/kpm/patch_linux"; do
-            [ -n "$u" ] || continue
-            curl -fL --retry 3 -o "$PL" "$u" && head -c4 "$PL" | grep -q ELF && break
-          done
-          chmod +x "$PL" || true
-          B="$GITHUB_WORKSPACE/out/arch/arm64/boot"
-          IMG="$B/Image.unpatched"; [ -f "$IMG" ] || IMG="$B/Image"
-          {
-            echo "image: $IMG ($(stat -c%s "$IMG") bytes)"
-            echo "banner in Image:"; strings -a "$IMG" | grep -m2 "Linux version"
-            echo "===== file";   file "$PL"
-            echo "===== -v";     ./"$PL" -v 2>&1 | head -20
-            echo "===== -l";     ./"$PL" -l -i "$IMG" 2>&1 | head -60
-            echo "===== -d";     ./"$PL" -d -i "$IMG" 2>&1 | head -120
-            echo "===== -f";     ./"$PL" -f -i "$IMG" 2>&1 | head -40
-          } > inspect.txt 2>&1 || true
-          { echo "## patch_linux inspect"; echo '```'; cat inspect.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload patch inspect
-        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && github.event.inputs.inspect == 'true' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: patch-inspect-skynet
-          path: ${{ runner.temp }}/inspect/inspect.txt
-          if-no-files-found: ignore
-
-      - name: Verify SUSFS is in the built kernel
-        id: susfs-verify
-        if: success()
-        continue-on-error: ${{ github.event.inputs.strict_verify == 'false' }}
+      - name: Verify clean config
         run: |
           set -euo pipefail
-          exec > >(tee "$RUNNER_TEMP/verify.log") 2>&1
-          fail=0
-
-          echo "-- kernel config"
-          grep -E "^CONFIG_(KSU|KSU_SUSFS)" out/.config || echo "  (no KSU symbols at all!)"
-
-          echo "-- build outputs"
-          ls -l out/vmlinux out/arch/arm64/boot/Image out/arch/arm64/boot/Image.gz 2>&1 || true
-
-          # KPM is an optional, defconfig-controlled feature - not asserted here.
-          # exactly the nine features the sibling branch ships
-          for sym in CONFIG_KSU CONFIG_KALLSYMS CONFIG_KALLSYMS_ALL CONFIG_KSU_SUSFS \
-                     CONFIG_KSU_SUSFS_SUS_PATH CONFIG_KSU_SUSFS_SUS_MOUNT \
-                     CONFIG_KSU_SUSFS_SUS_KSTAT CONFIG_KSU_SUSFS_SPOOF_UNAME \
-                     CONFIG_KSU_SUSFS_ENABLE_LOG \
-                     CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
-                     CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
-                     CONFIG_KSU_SUSFS_OPEN_REDIRECT \
-                     CONFIG_KSU_SUSFS_SUS_MAP \
-                     CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER; do
-            if grep -qx "$sym=y" out/.config; then
-              echo "  ok   $sym=y"
-            else
-              echo "::error::$sym is not enabled in out/.config"
-              fail=1
-            fi
-          done
-
-          # CONFIG_KSU_SUSFS is the inline-hook entry of SukiSU-Nova's hooking
-          # method choice, so both other methods must stay off (tracepoint is
-          # GKI2-only and would fail the Kbuild check on 4.14).
-          for sym in CONFIG_KSU_MANUAL_HOOK CONFIG_KSU_TRACEPOINT_HOOK; do
-            if grep -qx "$sym=y" out/.config; then
-              echo "::error::$sym must stay off (CONFIG_KSU_SUSFS is the inline hook)"
-              fail=1
-            else
-              echo "  ok   $sym off"
-            fi
-          done
-
-          # Current builtin exposes an explicit inline selector. Verify it when
-          # available and reject the alternate syscall-table hook backends.
-          if grep -q '^config KSU_SUSFS_INLINE_HOOK$' KernelSU/kernel/Kconfig; then
-            if ! grep -qx 'CONFIG_KSU_SUSFS_INLINE_HOOK=y' out/.config; then
-              echo '::error::current builtin SUSFS inline hook backend is disabled'
-              fail=1
-            fi
-            for sym in CONFIG_KSU_TAMPER_SYSCALL_TABLE CONFIG_KSU_HACK_ARM64_BRANCH_LINK; do
-              if grep -qx "$sym=y" out/.config; then
-                echo "::error::$sym must stay off with SUSFS inline hooks"
-                fail=1
-              fi
-            done
+          if grep -qE '^CONFIG_(KSU|KSU_SUSFS|KPM)=' out/.config; then
+            echo "::error::kernel root config found in out/.config on clean base"
+            grep -nE '^CONFIG_(KSU|KSU_SUSFS|KPM)' out/.config || true
+            exit 1
           fi
-
-          # These two SUSFS options are intentionally not enabled; assert they stay absent.
-          for sym in CONFIG_KSU_SUSFS_TRY_UMOUNT CONFIG_KSU_SUSFS_SUS_MEMFD; do
-            if grep -qx "$sym=y" out/.config; then
-              echo "::error::$sym must stay off"
-              fail=1
-            else
-              echo "  ok   $sym off"
-            fi
-          done
-
-          # Scheduler and container features added on top of the SUSFS set.
-          # These are the ones userspace advertises: uclamp/schedtune for
-          # task_profiles, and the Droidspaces option set for containers.
-          for sym in CONFIG_UCLAMP_TASK CONFIG_UCLAMP_TASK_GROUP \
-                     CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL \
-                     CONFIG_SCHED_TUNE CONFIG_SCHED_AUTOGROUP \
-                     CONFIG_SYSVIPC CONFIG_POSIX_MQUEUE \
-                     CONFIG_PID_NS CONFIG_IPC_NS CONFIG_NET_NS CONFIG_USER_NS \
-                     CONFIG_SECCOMP_FILTER CONFIG_DEVTMPFS CONFIG_TMPFS_XATTR \
-                     CONFIG_FAIR_GROUP_SCHED \
-                     CONFIG_CGROUP_PIDS CONFIG_CGROUP_DEVICE \
-                     CONFIG_CGROUP_NET_PRIO CONFIG_MEMCG \
-                     CONFIG_NF_NAT CONFIG_NF_TABLES CONFIG_IP_NF_NAT \
-                     CONFIG_IP_NF_TARGET_MASQUERADE CONFIG_MACVLAN; do
-            if grep -qx "$sym=y" out/.config; then
-              echo "  ok   $sym=y"
-            else
-              echo "::error::$sym is not enabled in out/.config (scheduler/container feature missing)"
-              grep -E "^${sym}=" out/.config || echo "  ($sym not present at all - dependency unmet?)"
-              fail=1
-            fi
-          done
-
-          # Erabous v1.1.0+ / v1.2.0: verify MGLRU, UI/MM responsiveness, and BLK_WBT flags stay active
-          for sym in CONFIG_LRU_GEN CONFIG_LRU_GEN_ENABLED \
-                     CONFIG_PELT_UTIL_HALFLIFE_8 \
-                     CONFIG_BALANCE_ANON_FILE_RECLAIM CONFIG_HZ_300 \
-                     CONFIG_VM_EVENT_COUNTERS \
-                     CONFIG_BLK_WBT CONFIG_BLK_WBT_SQ \
-                     CONFIG_CPUSET_ASSIST; do
-            if grep -qx "$sym=y" out/.config; then
-              echo "  ok   $sym=y"
-            else
-              echo "::error::$sym must stay enabled for Erabous MM/UI/UFS responsiveness"
-              fail=1
-            fi
-          done
-
-          # Erabous v1.1.0: ensure BORE, CASS, CFS_BANDWIDTH, SSBD and unpriv-BPF lockout stay off
-          for sym in CONFIG_SCHED_BORE CONFIG_SCHED_CASS CONFIG_CFS_BANDWIDTH CONFIG_ARM64_SSBD CONFIG_BPF_UNPRIV_DEFAULT_OFF; do
-            if grep -qx "$sym=y" out/.config; then
-              echo "::error::$sym must stay off for QTI EAS / AOSP responsiveness and MM stability"
-              fail=1
-            else
-              echo "  ok   $sym off"
-            fi
-          done
-
-          # Every inline hook site must still be wired. A dropped hook does
-          # not fail to build - it fails silently at boot, which is how the
-          # init.rc size hook went missing and left modules stuck in
-          # modules_update until a userspace reboot replayed the stage.
-          for hook in \
-            "fs/exec.c:ksu_handle_execveat(&fd, &filename" \
-            "fs/open.c:ksu_handle_faccessat(&dfd, &fname" \
-            "fs/stat.c:ksu_handle_stat(&dfd, &fname" \
-            "fs/stat.c:ksu_handle_vfs_fstat(fd, &stat->size)" \
-            "kernel/sys.c:ksu_handle_setresuid(ruid, euid, suid)" \
-            "kernel/reboot.c:ksu_handle_sys_reboot(magic1, magic2" \
-            "drivers/input/input.c:ksu_handle_input_handle_event(&type, &code"; do
-            f=${hook%%:*}
-            pat=${hook#*:}
-            if grep -qF "$pat" "$f"; then
-              echo "  ok   hook $f -> ${pat%%(*}"
-            else
-              echo "::error::manual hook missing: $f should call ${pat%%(*}"
-              fail=1
-            fi
-          done
-
-          # The older driver takes fd, buffer and count; the current builtin
-          # unity driver takes only fd. Validate the call against its ABI.
-          if grep -qF 'void ksu_handle_sys_read(unsigned int fd)' KernelSU/kernel/runtime/ksud_integration.c; then
-            read_hook='ksu_handle_sys_read(fd);'
-          else
-            read_hook='ksu_handle_sys_read(fd, &buf, &count);'
-          fi
-          if grep -qF "$read_hook" fs/read_write.c; then
-            echo "  ok   fs/read_write.c -> $read_hook"
-          else
-            echo "::error::manual read hook does not match selected driver ABI: $read_hook"
-            fail=1
-          fi
-
-          # KPM is optional (defconfig CONFIG_KPM). Only assert its two halves -
-          # the wrapper stubs compiled into the kernel, and the KernelPatch
-          # payload build.sh injects into the Image afterwards - when it's
-          # actually turned on for this build; otherwise skip, don't fail.
-          if grep -qx 'CONFIG_KPM=y' out/.config; then
-            for s in __arm64_sys_truncate __arm64_sys_openat; do
-              if grep -qw "$s" out/System.map 2>/dev/null; then
-                echo "  ok   System.map has $s"
-              else
-                echo "::error::$s missing from System.map (KPM wrapper stub was dropped)"
-                fail=1
-              fi
-            done
-            UNP=out/arch/arm64/boot/Image.unpatched
-            IMG=out/arch/arm64/boot/Image
-            if [ "${KPM_PATCH:-1}" = "0" ]; then
-              echo "  --   KPM_PATCH=0, payload check skipped"
-            elif [ -f "$UNP" ] && [ "$(stat -c%s "$IMG")" -gt "$(stat -c%s "$UNP")" ] && ! cmp -s "$UNP" "$IMG"; then
-              echo "  ok   KernelPatch payload injected ($(stat -c%s "$UNP") -> $(stat -c%s "$IMG") bytes)"
-            else
-              echo "::error::Image has no KernelPatch payload; KPM will show unavailable"
-              fail=1
-            fi
-          else
-            echo "  --   CONFIG_KPM is off in out/.config, skipping KPM checks"
-          fi
-
-          # fs/susfs.c must have been compiled, not just selected
-          if [ -f out/fs/susfs.o ] ||
-             grep -qE "CC[[:space:]]+fs/susfs\.o" "$RUNNER_TEMP/build.log"; then
-            echo "  ok   fs/susfs.o compiled"
-          else
-            echo "::error::fs/susfs.o was never compiled"
-            fail=1
-          fi
-
-          # and the symbols must survive into the linked kernel. vmlinux is
-          # uncompressed; Image.gz would need gunzip before grepping.
-          img=out/vmlinux
-          if [ ! -f "$img" ]; then
-            img=out/arch/arm64/boot/Image
-          fi
-          if [ ! -f "$img" ] && [ -f out/arch/arm64/boot/Image.gz ]; then
-            gunzip -c out/arch/arm64/boot/Image.gz > "$RUNNER_TEMP/Image.raw"
-            img="$RUNNER_TEMP/Image.raw"
-          fi
-
-          if [ -f "$img" ]; then
-            EXPECTED_REL="5.15.207$(sed -n 's/^CONFIG_LOCALVERSION=//p' arch/arm64/configs/vendor/xiaomi/miatoll_defconfig | tr -d '"')"
-            echo "  grepping $img ($(stat -c%s "$img") bytes)"
-            for str in susfs_init susfs_open_redirect susfs_add_sus_path \
-                       susfs_spoof_uname ksu_handle_execveat "$EXPECTED_REL"; do
-              if grep -qa -- "$str" "$img"; then
-                echo "  ok   image contains '$str'"
-              else
-                echo "::error::image is missing '$str'"
-                fail=1
-              fi
-            done
-          else
-            echo "::error::no built kernel image found"
-            fail=1
-          fi
-
-          exit $fail
-
-      - name: Verify KPM mode
-        if: success()
-        continue-on-error: ${{ github.event.inputs.strict_verify == 'false' }}
-        run: |
-          if [ "${KPM_MODE:-off}" = "off" ]; then
-            ! grep -qx 'CONFIG_KPM=y' out/.config \
-              || { echo "::error::kpm = off but CONFIG_KPM=y is in out/.config (something re-enabled it)"; exit 1; }
-            echo "KPM off: CONFIG_KPM is not set in out/.config"
-          else
-            grep -qx 'CONFIG_KPM=y' out/.config \
-              || { echo "::error::kpm = ${KPM_MODE} but CONFIG_KPM=y is missing from out/.config"; exit 1; }
-            echo "KPM ${KPM_MODE}: CONFIG_KPM=y in out/.config"
-          fi
+          test -f out/arch/arm64/boot/Image
+          echo "clean config verified (no KSU/SUSFS/KPM)"
 
       - name: Save ccache
         if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' && steps.ccache-restore.outputs.cache-primary-key != '' }}
@@ -872,370 +246,58 @@ jobs:
             echo "| size | $(du -h "$ZIP" | cut -f1) |"
             echo "| sha256 | \`$(sha256sum "$ZIP" | cut -d' ' -f1)\` |"
             echo "| Image | $(du -h out/arch/arm64/boot/Image | cut -f1) |"
-            echo "| dtbo.img | $(du -h out/arch/arm64/boot/dtbo.img | cut -f1) |"
             echo "| clang | \`$("$NEUTRON_DIR/bin/clang" --version | head -1)\` |"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          ccache -s | head -15 || true
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload kernel zip (artifact)
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Erabous-Kernel-${{ env.ERABOUS_VER }}-Nova-miatoll-skynet
+          name: Erabous-Kernel-${{ env.ERABOUS_VER }}-miatoll
           path: AnyKernel/Erabous-Kernel-*.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload verified manager APK
-        if: success() && env.MANAGER_SELECTED == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: SukiSU-Nova-Manager-arm64
-          path: ${{ env.CUSTOM_APK_PATH }}
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Prepare failure report
-        if: failure()
-        run: |
-          LOG="$RUNNER_TEMP/build.log"
-          [ -f "$LOG" ] || : > "$LOG"
-          {
-            echo "# Erabous Kernel CI - FAILED run #${{ github.run_number }}"
-            echo
-            echo "- run URL : ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-            echo "- ref     : ${{ github.ref }}"
-            echo "- commit  : ${{ github.sha }}"
-            echo "- date    : $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-            echo "- clang   : $("$NEUTRON_DIR/bin/clang" --version 2>/dev/null | head -1)"
-            echo
-            if [ -s "$RUNNER_TEMP/ksu-setup.log" ]; then
-              echo "## SukiSU setup log"
-              echo '```'
-              tail -n 250 "$RUNNER_TEMP/ksu-setup.log"
-              echo '```'
-              echo
-            fi
-            echo "## Extracted errors (last 300 matches)"
-            echo '```'
-            grep -nE "error:|Error [0-9]+|fatal error|undefined (reference|symbol)|No rule to make target|ld\.lld:|Segmentation" \
-              "$LOG" | tail -n 300 || echo "(no pattern matches - see full build.log)"
-            echo '```'
-            echo
-            echo "## Tail of build log (last 250 lines)"
-            echo '```'
-            tail -n 250 "$LOG"
-            echo '```'
-            if [ -s "$RUNNER_TEMP/verify.log" ]; then
-              echo
-              echo "## SUSFS verification output"
-              echo '```'
-              cat "$RUNNER_TEMP/verify.log"
-              echo '```'
-            fi
-          } > "$RUNNER_TEMP/ERRORS.md"
-          cat "$RUNNER_TEMP/ERRORS.md" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Push logs to build-logs branch
-        if: failure() && github.event.inputs.push_logs != 'false'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          RUNDIR="runs/$(date -u +%Y%m%d-%H%M%S)-run${{ github.run_number }}"
-          WORK=/tmp/logpush
-          rm -rf "$WORK"; git init -q "$WORK"; cd "$WORK"
-          git config user.name  "sixfaced-ci[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
-          git fetch -q --depth=1 origin build-logs || true
-          if git rev-parse -q --verify origin/build-logs >/dev/null; then
-            git checkout -q -b build-logs origin/build-logs
-          else
-            git checkout -q --orphan build-logs
-          fi
-          mkdir -p "$RUNDIR"
-          cp "$RUNNER_TEMP/build.log" "$RUNDIR/build.log" 2>/dev/null \
-            || echo "(no build.log produced)" > "$RUNDIR/build.log"
-          cp "$RUNNER_TEMP/ERRORS.md" "$RUNDIR/ERRORS.md" 2>/dev/null || true
-          SZ=$(stat -c%s "$RUNDIR/build.log" 2>/dev/null || echo 0)
-          if [ "$SZ" -gt 80000000 ]; then gzip -9f "$RUNDIR/build.log"; fi
-          # keep the branch tip slim: last 15 runs (older ones stay in history/artifacts)
-          ls -1dt runs/*/ 2>/dev/null | tail -n +16 | xargs -r rm -rf
-          printf 'CI build logs (failed runs). Latest runs live in runs/.\n' > README.md
-          git add -A
-          git commit -q -m "build-logs: FAILED run #${{ github.run_number }} (${{ github.sha }})" || true
-          git push -q origin HEAD:refs/heads/build-logs \
-            || echo "::warning::could not push build-logs branch (token permissions?); logs are still in the run artifacts"
-
       - name: Upload failure logs (artifact)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-logs-skynet-run${{ github.run_number }}
-          path: |
-            ${{ runner.temp }}/build.log
-            ${{ runner.temp }}/ERRORS.md
+          name: build-logs-run${{ github.run_number }}
+          path: ${{ runner.temp }}/build.log
           if-no-files-found: ignore
           retention-days: 30
 
-      # Make sure CHANGELOG.md has a section for this version BEFORE the release
-      # notes are built, so the release page and the file always agree.
-      #   * a "## [vX.Y.Z]" section you wrote yourself is never touched;
-      #   * otherwise one is generated from the commits since the previous release
-      #     (GitHub compare API, so the shallow checkout is fine).
-      # The file is committed back in the "Update README badge & CHANGELOG" step.
-      - name: Update CHANGELOG.md for this version
-        if: success() && env.SKIP_RELEASE != 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          python3 - << 'PY'
-          import datetime, os, re, subprocess
-          ver = os.environ["ERABOUS_VER"]
-          repo = os.environ["GITHUB_REPOSITORY"]
-          sha = os.environ["GITHUB_SHA"]
-          path = "CHANGELOG.md"
-          text = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
-          if re.search(rf"^##\s+\[{re.escape(ver)}\]", text, re.M):
-              print(f"CHANGELOG.md already has a section for {ver}; leaving it as written")
-              raise SystemExit(0)
-
-          def gh(*args):
-              r = subprocess.run(["gh", *args], capture_output=True, text=True)
-              return r.stdout if r.returncode == 0 else ""
-
-          prev = ""
-          for t in gh("release", "list", "--limit", "10", "--json", "tagName", "-q", ".[].tagName").split():
-              if t != ver:
-                  prev = t
-                  break
-          rows = []
-          if prev:
-              out = gh("api", f"repos/{repo}/compare/{prev}...{sha}", "--jq",
-                       '.commits[] | [.sha[0:7], (.commit.message | split("\n")[0])] | @tsv')
-              rows = [l.split("\t", 1) for l in out.splitlines() if "\t" in l][::-1]  # newest first
-          if not rows:
-              out = gh("api", f"repos/{repo}/commits?per_page=15", "--jq",
-                       '.[] | [.sha[0:7], (.commit.message | split("\n")[0])] | @tsv')
-              rows = [l.split("\t", 1) for l in out.splitlines() if "\t" in l]
-          skip = ("merge ", "build-logs", "docs: release")
-          lines = [f"- {s.strip()} ({h})" for h, s in rows
-                   if not s.lower().startswith(skip) and "[skip ci]" not in s]
-          if not lines:
-              lines = ["- Release build"]
-          section = f"## [{ver}] - {datetime.date.today().isoformat()}\n\n" + "\n".join(lines) + "\n\n"
-          if not text.strip():
-              text = ("# Changelog\n\nAll notable changes to Erabous Kernel. "
-                      "A section is added automatically for every release.\n\n") + section
-          else:
-              m = re.search(r"^##\s+\[", text, re.M)
-              text = (text[:m.start()] + section + text[m.start():]) if m else text.rstrip() + "\n\n" + section
-          open(path, "w", encoding="utf-8").write(text)
-          print(f"CHANGELOG.md: added section for {ver} ({len(lines)} entries, since {prev or 'recent history'})")
-          PY
-
-      # Publish the Erabous Kernel Nova zip (and the manager APK, if configured) on a per-version GitHub Release page.
-      # Manual-only trigger (see `on:` above) means every run here was a deliberate
-      # "build this" decision, so every successful run publishes - no branch gate.
-      - name: Publish Erabous Kernel per-version release
+      - name: Publish release
         if: success() && env.SKIP_RELEASE != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPOSITORY: ${{ github.repository }}
         run: |
           set -eu
-          # Release identity. Same tag = same release (a re-run updates it), so a test
-          # label gives the release its own tag and it never touches the stable one.
           LABEL="$(printf '%s' "${RELEASE_LABEL:-}" | tr -c 'A-Za-z0-9._-' '-' | sed -e 's/^-*//' -e 's/-*$//')"
-          if [ -n "${RELEASE_LABEL//[[:space:]]/}" ] && [ -z "$LABEL" ]; then
-            echo "::error::release_label has no usable characters (use letters, digits, . _ -)"; exit 1
-          fi
           REL_TAG="${ERABOUS_VER}${LABEL:+-$LABEL}"
-          REL_TITLE="Erabous Kernel ${ERABOUS_VER}${LABEL:+ ($LABEL)}"
+          REL_TITLE="Erabous Kernel ${ERABOUS_VER} (clean base)${LABEL:+ ($LABEL)}"
           if [ "${PRERELEASE:-false}" = "true" ]; then IS_PRE=true; else IS_PRE=false; fi
           if [ -n "$LABEL" ] || [ "$IS_PRE" = "true" ]; then IS_LATEST=false; else IS_LATEST=true; fi
-          echo "Release: tag=${REL_TAG} title='${REL_TITLE}' prerelease=${IS_PRE} latest=${IS_LATEST}"
           SRC=$(ls -1 AnyKernel/Erabous-Kernel-*.zip | head -1)
-          OUT="$RUNNER_TEMP/Erabous-Kernel-${ERABOUS_VER}${LABEL:+-$LABEL}-miatoll-Nova.zip"
+          OUT="$RUNNER_TEMP/Erabous-Kernel-${ERABOUS_VER}${LABEL:+-$LABEL}-miatoll.zip"
           cp "$SRC" "$OUT"
-          APK_PATH=""
-          ASSETS=("$OUT")
-          # Upload precisely the manager file verified before compilation.
-          if [ "${MANAGER_SELECTED:-false}" = true ] && ! echo "$NOVA_APK_SHA256  $CUSTOM_APK_PATH" | sha256sum -c -; then
-            echo '::warning::Manager APK changed; releasing the kernel without it.'
-            echo 'MANAGER_WARNING=true' >> "$GITHUB_ENV"
-            MANAGER_SELECTED=false
-          fi
-          if [ "${MANAGER_SELECTED:-false}" = true ]; then
-            APK_PATH="$CUSTOM_APK_PATH"
-            NOVA_APK_NAME="$CUSTOM_APK_NAME"
-            export NOVA_APK_NAME NOVA_APK_SHA256
-            export MGR_NOTE="Manager APK was signature-verified before the kernel build; source: ${MANAGER_CHOICE}."
-            ASSETS+=("$APK_PATH")
-          fi
-          ls -lh "$SRC" "${ASSETS[@]}"
-          export OUT APK_PATH
-          python3 - << 'PY' > "$RUNNER_TEMP/RELEASE_NOTES.md"
-          import hashlib, os, re, subprocess
-          erabous_ver = os.environ["ERABOUS_VER"]
-          out_zip = os.environ["OUT"]
-          apk_path = os.environ.get("APK_PATH", "")
-          apk_name = os.environ.get("NOVA_APK_NAME", "")
-          apk_sha = os.environ.get("NOVA_APK_SHA256", "")
-          def changelog_section(path, version):
-              """Best-effort extraction of the '## [version] ...' section from
-              a Keep-a-Changelog-style file. Returns '' if the file or that
-              version's heading is not found - callers decide the fallback."""
-              if not os.path.isfile(path):
-                  return ""
-              with open(path, "r", encoding="utf-8") as f:
-                  text = f.read()
-              m = re.search(rf"^##\s+\[{re.escape(version)}\][^\n]*\n(.*?)(?=^##\s+\[|\Z)", text, re.M | re.S)
-              return m.group(1).strip() if m else ""
+          SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
+          cat > "$RUNNER_TEMP/NOTES.md" <<EOF
+          ## Erabous Kernel ${ERABOUS_VER} (clean base)
 
-          # CHANGELOG.md: our own fork's changes (this is the primary source).
-          our_notes = changelog_section("CHANGELOG.md", erabous_ver)
-          if not our_notes:
-              log = subprocess.check_output(["git", "log", "-n", "10", "--format=- %s (%h)"], text=True).strip()
-              our_notes = f"### Changes\n{log}"
+          **Device:** Xiaomi Snapdragon 720G (\`miatoll\`)
+          **Kernel Base:** Linux 4.14.357 (UTS \`5.15.207-Erabous-${ERABOUS_VER}\`)
+          **Root / Hiding:** none (KernelSU/SUSFS/KPM removed)
 
-          # ORIGINAL_CHANGELOG.md: the upstream project's own changelog, kept
-          # side-by-side for credit/history. Its version numbering is its own,
-          # so a missing match here just means "nothing to show" - never an
-          # error, and never papered over with our git log.
-          original_notes = changelog_section("ORIGINAL_CHANGELOG.md", erabous_ver)
-
-          notes = f"### Kernel Changelog ({erabous_ver})\n{our_notes}"
-          if original_notes:
-              notes += f"\n\n<details>\n<summary>Original project changelog ({erabous_ver})</summary>\n\n{original_notes}\n\n</details>"
-          # Manager changelog: upstream's notes for the manager release we attach.
-          mgr_notes = ""
-          mgr_file = os.path.join(os.environ.get("RUNNER_TEMP", ""), "MANAGER_CHANGELOG.md")
-          if apk_path and os.path.isfile(mgr_file):
-              mtag, mpage, mbody = (open(mgr_file, encoding="utf-8").read().split("\n", 2) + ["", ""])[:3]
-              mbody = re.sub(r"^#{1,6}\s*(.+)$", r"**\1**", mbody.strip(), flags=re.M)
-              if len(mbody) > 4000:
-                  mbody = mbody[:4000].rsplit("\n", 1)[0] + f"\n\n… [full notes]({mpage})"
-              if mbody:
-                  mgr_notes = f"### Manager Changelog (SukiSU-Nova {mtag})\n{mbody}"
-                  if mpage:
-                      mgr_notes += f"\n\n[Upstream release page]({mpage})"
-          if mgr_notes:
-              notes += "\n\n" + mgr_notes
-          h = hashlib.sha256()
-          with open(out_zip, "rb") as f:
-              for chunk in iter(lambda: f.read(65536), b""):
-                  h.update(chunk)
-          sha = h.hexdigest()
-          sz = os.path.getsize(out_zip)
-          apk_sz = os.path.getsize(apk_path) if apk_path else 0
-          img_sz = os.path.getsize("out/arch/arm64/boot/Image")
-          dtbo_sz = os.path.getsize("out/arch/arm64/boot/dtbo.img")
-          ksu = os.environ.get("KSU_COMMIT", "unknown")
-          uts = os.environ.get("EXPECTED_REL", f"5.15.207-Erabous-{erabous_ver}")
-          gh_repo = os.environ["GH_REPOSITORY"]
-          kpm_on = False
-          if os.path.isfile("out/.config"):
-              with open("out/.config", encoding="utf-8") as f:
-                  kpm_on = any(line.strip() == "CONFIG_KPM=y" for line in f)
-          hiding = "SukiSU-Nova (`{}`) + SUSFS{} + NoMount".format(ksu, " + KPM" if kpm_on else "")
-          print(f"## Erabous Kernel {erabous_ver}\n")
-          print("**Device:** Xiaomi Snapdragon 720G (`miatoll`: `curtana`, `joyeuse`, `excalibur`, `gram`)  ")
-          print("**Tested On:** Redmi Note 9 Pro (`joyeuse`, 6 GB / 64 GB) • Project Infinity-X 4.1 Vanilla (Android 17) + BiTGApps Core  ")
-          print(f"**Kernel Base:** Linux `4.14.357` (UTS `{uts}`) • **Root / Hiding:** {hiding}\n")
-          print(notes)
-          print()
-          if apk_path and os.environ.get("MGR_NOTE"):
-              print(f"> {os.environ['MGR_NOTE']}")
-              print()
-          print("### Build Info & Checksum")
-          print("| Item | Value |")
-          print("|---|---|")
-          print(f"| Image / dtbo | {img_sz / 1048576:.2f} MB / {dtbo_sz / 1048576:.2f} MB |")
-          print(f"| Zip (`{os.path.basename(out_zip)}`) | {sz:,} bytes ({sz / 1048576:.2f} MB) |")
-          print(f"| SHA-256 (Kernel Zip) | `{sha}` |")
-          if apk_path:
-              print(f"| Manager APK (`{apk_name}`) | {apk_sz:,} bytes ({apk_sz / 1048576:.2f} MB) |")
-              if apk_sha:
-                  print(f"| SHA-256 (Manager APK) | `{apk_sha}` |")
-          print()
-          print("### Disclaimer (DYOR)")
-          print("> **Do Your Own Research — Flash at Your Own Risk.**  ")
-          print("> Modifying your device's kernel carries inherent risks. Always back up your `boot`, `dtbo`, and important personal data before flashing. The maintainer assumes no responsibility for bricked devices, data loss, hardware damage, or ROM/banking incompatibilities.")
-          PY
-          if [ -n "$LABEL" ] || [ "$IS_PRE" = "true" ]; then
-            { echo "> **Test build${LABEL:+ ($LABEL)}**: not a stable release. Flash only if you are testing."; echo; cat "$RUNNER_TEMP/RELEASE_NOTES.md"; } > "$RUNNER_TEMP/RN.md"
-            mv "$RUNNER_TEMP/RN.md" "$RUNNER_TEMP/RELEASE_NOTES.md"
-          fi
+          | Item | Value |
+          |---|---|
+          | Zip | \`$(basename "$OUT")\` |
+          | SHA-256 | \`${SHA}\` |
+          EOF
           if gh release view "${REL_TAG}" >/dev/null 2>&1; then
-            gh release upload "${REL_TAG}" "${ASSETS[@]}" --clobber
-            gh release edit "${REL_TAG}" \
-              --title "${REL_TITLE}" \
-              --notes-file "$RUNNER_TEMP/RELEASE_NOTES.md" \
-              --prerelease="${IS_PRE}" \
-              --latest="${IS_LATEST}"
+            gh release upload "${REL_TAG}" "$OUT" --clobber
+            gh release edit "${REL_TAG}" --title "${REL_TITLE}" --notes-file "$RUNNER_TEMP/NOTES.md" --prerelease="${IS_PRE}" --latest="${IS_LATEST}"
           else
-            gh release create "${REL_TAG}" "${ASSETS[@]}" \
-              --target "${{ github.sha }}" \
-              --title "${REL_TITLE}" \
-              --notes-file "$RUNNER_TEMP/RELEASE_NOTES.md" \
-              --prerelease="${IS_PRE}" \
-              --latest="${IS_LATEST}"
+            gh release create "${REL_TAG}" "$OUT" --target "${{ github.sha }}" --title "${REL_TITLE}" --notes-file "$RUNNER_TEMP/NOTES.md" --prerelease="${IS_PRE}" --latest="${IS_LATEST}"
           fi
-          gh release view "${REL_TAG}" --json tagName,name,url,assets \
-            -q '.tagName + " | " + .name + " | " + .url + " | " + (.assets | map(.name + " " + (.size|tostring) + "B") | join(", "))'
-
-      # Keep the README "Latest Release" badge and CHANGELOG.md in sync. The badge is a static
-      # shields.io badge (dynamic ones cannot read a private repo), so it has to
-      # be rewritten here. Non-fatal: the release is already published.
-      - name: Update README badge & CHANGELOG
-        if: success() && env.SKIP_RELEASE != 'true' && env.RELEASE_LABEL == '' && env.PRERELEASE != 'true'
-        continue-on-error: true
-        run: |
-          set -eu
-          python3 - << 'PY'
-          import os, re
-          ver = os.environ["ERABOUS_VER"]
-          repo = os.environ["GITHUB_REPOSITORY"]
-          msg = ver.replace("-", "--").replace("_", "__").replace(" ", "_")
-          badge = (f'<a href="https://github.com/{repo}/releases/tag/{ver}">'
-                   f'<img src="https://img.shields.io/badge/Latest%20Release-{msg}-blue?style=flat-square&logo=github&logoColor=white" alt="Latest Release"></a>')
-          text = open("README.md", encoding="utf-8").read()
-          new, n = re.subn(r"(<!-- RELEASE_BADGE_START -->).*?(<!-- RELEASE_BADGE_END -->)",
-                           lambda m: m.group(1) + "\n" + badge + "\n" + m.group(2), text, flags=re.S)
-          if n != 1:
-              raise SystemExit("README release badge markers not found")
-          open("README.md", "w", encoding="utf-8").write(new)
-          PY
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add README.md
-          [ -f CHANGELOG.md ] && git add CHANGELOG.md
-          if git diff --cached --quiet; then
-            echo "README badge and CHANGELOG already up to date"
-            exit 0
-          fi
-          git commit -q -m "docs: release ${ERABOUS_VER} (badge + changelog) [skip ci]"
-          git push origin "HEAD:${{ github.ref_name }}"
-
-
-      - name: Release skipped notice
-        if: success() && env.SKIP_RELEASE == 'true'
-        run: |
-          {
-            echo "### Release skipped"
-            echo "release = none: no GitHub Release, CHANGELOG or README update was made."
-            echo "The kernel zip is in this run's artifacts."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Manager warning summary
-        if: always() && env.MANAGER_CHOICE != 'none' && (steps.manager_tools.outcome == 'failure' || steps.manager_prepare.outcome == 'failure' || env.MANAGER_WARNING == 'true')
-        run: |
-          echo '::warning::Manager preparation or verification failed. The kernel build was not failed for this reason; no unverified manager should be used.'
-          {
-            echo '### Manager warning'
-            echo 'One or more manager checks failed. Check the manager steps above; rejected APKs are not attached. Kernel build errors, if any, are separate.'
-          } >> "$GITHUB_STEP_SUMMARY"

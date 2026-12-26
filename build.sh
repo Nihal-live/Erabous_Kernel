@@ -153,62 +153,10 @@ fi
 
 rm -rf AnyKernel
 
-# ---------------------------------------------------------------------------
-# SukiSU-Nova driver. drivers/kernelsu is a symlink to ../KernelSU/kernel, so
-# the driver source is not vendored in this tree. scripts/ksu-nova-erabous-setup.sh
-# fetches it at a pinned commit, applies the 4.14 driver ports and adapts the
-# tree's existing SUSFS hooks to it. It is idempotent, so running it here after
-# CI already ran it only re-verifies.
-# ---------------------------------------------------------------------------
-bash scripts/ksu-nova-erabous-setup.sh || { echo " Failed to set up SukiSU"; exit 1; }
-# Use the requested driver display label, not the kernel CI branch.
-export KSU_BUILD_REF="${KSU_BUILD_REF:-izuna}"
-if [ ! -e drivers/kernelsu/Makefile ]; then
-    echo "ERROR: drivers/kernelsu is not a usable symlink to ../KernelSU/kernel." >&2
-    echo "       Check this tree out on a filesystem with symlink support." >&2
-    exit 1
-fi
-echo "SukiSU-Nova: $(git -C KernelSU log -1 --format='%h %s')"
-
-
-# ---------------------------------------------------------------------------
-# DIAGNOSTIC 1: how the patched tree wires KernelSU <-> SUSFS <-> manager.
-# Read-only, never fails the build. Output: ksu_diag.txt (also in the log).
-# -R follows the drivers/kernelsu symlink; -r would silently skip it.
-# ---------------------------------------------------------------------------
-{
-echo "##### extension / handler registration #####"
-grep -RnE "ksu_register_extension|KSU_EXTENSION|registered handler|handler for susfs" \
-    --include=*.c --include=*.h --include=Kconfig --include=Makefile --include=Kbuild \
-    drivers/kernelsu KernelSU fs include 2>/dev/null | head -60
-echo "##### susfs uname spoof #####"
-grep -RnE "SPOOF_UNAME|set_uname|susfs_set_uname" \
-    --include=*.c --include=*.h --include=Kconfig \
-    drivers/kernelsu KernelSU fs include 2>/dev/null | head -30
-echo "##### susfs handler id / caps / api #####"
-grep -RnE "SUSFS_EXT|EXT_ID|ext_id|min_api|caps *=" \
-    --include=*.c --include=*.h drivers/kernelsu KernelSU fs/susfs.c include/linux/susfs*.h 2>/dev/null | head -40
-echo "##### manager signature table #####"
-grep -RnE "apk_sign_keys|KSU_VERSION|KERNEL_SU_VERSION" \
-    --include=*.c --include=*.h --include=Makefile --include=Kbuild \
-    drivers/kernelsu KernelSU 2>/dev/null | head -30
-echo "##### KSU/SUSFS in defconfig #####"
-grep -nE "KSU|SUSFS" arch/arm64/configs/vendor/xiaomi/miatoll_defconfig | head -60
-} 2>&1 | tee ksu_diag.txt || true
-echo "===== END DIAGNOSTIC 1 ====="
-
 make O=out ARCH=arm64 vendor/xiaomi/miatoll_defconfig || { echo " Failed to generate .config"; exit 1; }
 
-# DIAGNOSTIC 2: what the final resolved .config actually contains.
-{
-echo "##### resolved out/.config KSU/SUSFS #####"
-grep -nE "KSU|SUSFS" out/.config | head -80
-} 2>&1 | tee -a ksu_diag.txt || true
-echo "===== END DIAGNOSTIC 2 ====="
 make O=out ARCH=arm64 headers_install INSTALL_HDR_PATH="$(pwd)/out/usr" || { echo " Failed to install headers"; exit 1; }
-# SukiSU-Nova's preinit "runner" (nolibc) is built via a rule that may expect
-# UAPI headers relative to the source tree rather than out/ (O=out). Mirror
-# them into the source tree too as a harmless fallback.
+# Mirror UAPI headers into the source tree as a fallback for out-of-tree builds.
 make ARCH=arm64 headers_install INSTALL_HDR_PATH="$(pwd)/usr" || { echo " Failed to install in-tree headers"; exit 1; }
 # keep the caller PATH: only the toolchain dir needs to win, and hardcoding
 # /usr/bin:/bin ahead of $PATH silently hid a caller-supplied tool dir
@@ -244,101 +192,6 @@ echo " Kernel build failed (make exit code $rc)"
 exit $rc
 fi
 }
-# ---------------------------------------------------------------------------
-# KPM: the kernel side (KSU bridge + arch/arm64/kernel/kp_syswrap.c stubs) is
-# built by the kernel itself, but SukiSU's KPM also needs the KernelPatch
-# payload injected into the *built* Image. Without this step the manager
-# greys KPM out ("has_wrapper: 0" / -95) no matter how the config looks.
-#   KPM_PATCH=0           skip the injection (KPM will be unavailable)
-#   KPM_PATCH_BIN=<path>  use a local patch_linux binary instead of downloading
-#   KPM_PATCH_URL=<url>   try this URL first
-# ---------------------------------------------------------------------------
-function kpm_inject()
-{
-if ! grep -qx 'CONFIG_KPM=y' out/.config 2>/dev/null; then
-echo "KPM: CONFIG_KPM is off, nothing to inject"
-return 0
-fi
-
-# 1) LTO is free to drop functions nothing calls. The stubs must survive into
-#    kallsyms/System.map or KernelPatch cannot detect the syscall wrappers.
-for sym in __arm64_sys_truncate __arm64_sys_openat; do
-if ! grep -qw "$sym" out/System.map 2>/dev/null; then
-echo "ERROR: $sym is missing from out/System.map (arch/arm64/kernel/kp_syswrap.c was dropped); KPM would be dead" >&2
-exit 1
-fi
-done
-echo "KPM: wrapper stubs present in System.map"
-
-if [ "${KPM_PATCH:-1}" = "0" ]; then
-echo "WARNING: KPM_PATCH=0 - shipping an Image WITHOUT the KernelPatch payload; KPM will show unavailable"
-return 0
-fi
-
-# 2) inject the KernelPatch payload into the Image
-boot=out/arch/arm64/boot
-work=$(mktemp -d)
-bin="${KPM_PATCH_BIN:-}"
-if [ -z "$bin" ]; then
-bin="$work/patch_linux"
-got=0
-for url in "${KPM_PATCH_URL:-}" \
-"https://raw.githubusercontent.com/ShirkNeko/SukiSU_patch/refs/heads/main/kpm/patch_linux" \
-"https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU_patch/refs/heads/main/kpm/patch_linux"; do
-[ -n "$url" ] || continue
-echo "KPM: fetching $url"
-if { command -v curl >/dev/null 2>&1 && curl -fL --retry 3 --connect-timeout 20 -o "$bin" "$url"; } \
-|| wget -q --tries=3 -O "$bin" "$url"; then
-if head -c 4 "$bin" | grep -q ELF; then got=1; break; fi
-echo "KPM: $url did not return a binary, trying the next one"
-fi
-done
-if [ "$got" != "1" ]; then
-echo "ERROR: could not download the KPM patch tool. Set KPM_PATCH_URL / KPM_PATCH_BIN, or KPM_PATCH=0 to build without KPM." >&2
-exit 1
-fi
-fi
-chmod +x "$bin"
-
-cp "$boot/Image" "$work/Image"
-
-# If CONFIG_FAKE_UNAME_5_15=y is active, patch_linux misreads linux_banner as
-# GKI 5.15 and injects broken GKI hooks. Temporarily swap the 8-byte version
-# string to real 4.14.357 in-place so patch_linux uses Non-GKI 4.14 logic,
-# then restore 5.15.207 in oImage afterwards.
-python3 - "$work/Image" << 'PY'
-import sys
-p = sys.argv[1]
-data = open(p, "rb").read()
-if b"Linux version 5.15.207" in data:
-    open(p, "wb").write(data.replace(b"Linux version 5.15.207", b"Linux version 4.14.357", 1))
-    print("KPM: temporarily masked fake 5.15.207 banner -> 4.14.357 for Non-GKI detection")
-PY
-
-( cd "$work" && "$bin" ) || { echo "ERROR: KPM patch tool failed" >&2; exit 1; }
-if [ ! -s "$work/oImage" ]; then
-echo "ERROR: KPM patch tool produced no oImage" >&2
-exit 1
-fi
-
-python3 - "$work/oImage" << 'PY'
-import sys
-p = sys.argv[1]
-data = open(p, "rb").read()
-if b"Linux version 4.14.357" in data:
-    open(p, "wb").write(data.replace(b"Linux version 4.14.357", b"Linux version 5.15.207", 1))
-    print("KPM: restored fake 5.15.207 banner in patched oImage")
-PY
-
-if [ "$(stat -c%s "$work/oImage")" -le "$(stat -c%s "$boot/Image")" ] || cmp -s "$work/oImage" "$boot/Image"; then
-echo "ERROR: patched Image is not larger than the original - nothing was injected" >&2
-exit 1
-fi
-cp "$boot/Image" "$boot/Image.unpatched"
-cp "$work/oImage" "$boot/Image"
-rm -rf "$work"
-echo "KPM: KernelPatch payload injected ($(stat -c%s "$boot/Image.unpatched") -> $(stat -c%s "$boot/Image") bytes)"
-}
 function zupload()
 {
 kimage=out/arch/arm64/boot/Image
@@ -368,9 +221,8 @@ cp "$kimage" AnyKernel/Image
 cp "$dtb_src" AnyKernel/dtb
 cp out/arch/arm64/boot/dtbo.img AnyKernel/dtbo.img
 cd AnyKernel
-zip -r9 "Erabous-Kernel-${ERABOUS_VER}-Nova-miatoll-${TANGGAL}.zip" *
+zip -r9 "Erabous-Kernel-${ERABOUS_VER}-miatoll-${TANGGAL}.zip" *
 cd ../
 }
 compile
-kpm_inject
 zupload
