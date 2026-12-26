@@ -1,0 +1,235 @@
+# Bare / normal kernel build — NO KernelSU, NO SukiSU, NO SUSFS, NO KPM.
+# Manual run only. Applies nothing extra (no patches/*.patch); builds the clean
+# a16_base tree as-is and uploads the AnyKernel3 flashable zip.
+name: Build Bare Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Version override (e.g. v1.0.0); empty = CONFIG_LOCALVERSION from defconfig"
+        default: ""
+      neutron_tag:
+        description: "Neutron Clang release tag"
+        default: "06092026"
+      clean_ccache:
+        description: "Ignore compiler cache (cold build)"
+        type: boolean
+        default: false
+      haptics_test:
+        description: "Run aw8624 haptics self-test before building"
+        type: boolean
+        default: true
+      release:
+        description: "Release: none = artifact only | test = <version>-test | prerelease | stable"
+        type: choice
+        default: none
+        options:
+          - none
+          - test
+          - prerelease
+          - stable
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  NEUTRON_TAG: ${{ github.event.inputs.neutron_tag || '06092026' }}
+  NEUTRON_DIR: /home/runner/neutron-clang
+  CCACHE_MAXSIZE: 4G
+  CCACHE_COMPRESSLEVEL: 1
+  KBUILD_BUILD_USER: bagaasadit
+  KBUILD_BUILD_HOST: builder
+  SKIP_RELEASE: ${{ github.event.inputs.release == 'none' && 'true' || 'false' }}
+  RELEASE_LABEL: ${{ github.event.inputs.release == 'test' && 'test' || '' }}
+  PRERELEASE: ${{ github.event.inputs.release == 'prerelease' && 'true' || 'false' }}
+
+jobs:
+  build:
+    name: Build bare miatoll kernel (no root)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Test haptics logic
+        if: github.event.inputs.haptics_test != 'false'
+        run: python3 tools/testing/selftests/aw8624/run.py
+
+      - name: Show build inputs
+        env:
+          VERSION_NAME: ${{ github.event.inputs.version_name || '' }}
+        run: |
+          DEFCONFIG=arch/arm64/configs/vendor/xiaomi/miatoll_defconfig
+          if [ -n "${VERSION_NAME:-}" ]; then
+            NEW_LOCALVER="-Erabous-${VERSION_NAME}"
+            if grep -q '^CONFIG_LOCALVERSION=' "$DEFCONFIG"; then
+              sed -i "s/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=\"${NEW_LOCALVER}\"/" "$DEFCONFIG"
+            else
+              echo "CONFIG_LOCALVERSION=\"${NEW_LOCALVER}\"" >> "$DEFCONFIG"
+            fi
+          fi
+          LOCALVER=$(sed -n 's/^CONFIG_LOCALVERSION=//p' "$DEFCONFIG" | tr -d '"')
+          ERABOUS_VER=${LOCALVER#-Erabous-}
+          [ -n "$ERABOUS_VER" ] || ERABOUS_VER="unknown"
+          echo "ERABOUS_VER=${ERABOUS_VER}" >> "$GITHUB_ENV"
+          echo "Build version: ${ERABOUS_VER} (localversion ${LOCALVER})"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
+                      /usr/share/swift /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost /usr/lib/jvm 2>/dev/null || true
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm zip ccache pigz zstd bc bison flex \
+            libssl-dev libelf-dev lz4 lzop
+
+      - name: Restore Neutron Clang
+        id: neutron-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.NEUTRON_DIR }}
+          key: neutron-clang-${{ runner.os }}-${{ env.NEUTRON_TAG }}
+
+      - name: Install Neutron Clang
+        run: |
+          set -euo pipefail
+          CLANG="$NEUTRON_DIR/bin/clang"
+          if [ ! -x "$CLANG" ]; then
+            TAR="/tmp/neutron-clang-${NEUTRON_TAG}.tar.zst"
+            URL="https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/${NEUTRON_TAG}/neutron-clang-${NEUTRON_TAG}.tar.zst"
+            curl -fL --retry 5 --retry-delay 5 --connect-timeout 20 -o "$TAR" "$URL"
+            rm -rf "$NEUTRON_DIR"; mkdir -p "$NEUTRON_DIR"
+            tar --use-compress-program=unzstd -xf "$TAR" -C "$NEUTRON_DIR" || tar -I zstd -xf "$TAR" -C "$NEUTRON_DIR"
+            rm -f "$TAR"
+            if [ ! -x "$CLANG" ]; then
+              FOUND=$(find "$NEUTRON_DIR" -maxdepth 4 -type f -name clang -path '*/bin/*' | head -1)
+              [ -n "$FOUND" ] && NEUTRON_DIR=$(dirname "$(dirname "$FOUND")")
+              echo "NEUTRON_DIR=$NEUTRON_DIR" >> "$GITHUB_ENV"
+              CLANG="$NEUTRON_DIR/bin/clang"
+            fi
+          fi
+          for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-strip; do
+            [ -x "$NEUTRON_DIR/bin/$tool" ] || { echo "::error::Neutron missing bin/$tool"; exit 1; }
+          done
+          "$CLANG" --version | head -2
+          echo "$NEUTRON_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Polly support
+        run: |
+          set -euo pipefail
+          POLLY_FLAGS="
+            -mllvm -polly
+            -mllvm -polly-ast-use-context
+            -mllvm -polly-detect-keep-going
+            -mllvm -polly-invariant-load-hoisting
+            -mllvm -polly-vectorizer=stripmine
+            -mllvm -polly-loopfusion-greedy=1
+            -mllvm -polly-reschedule=1
+            -mllvm -polly-postopts=1
+            -mllvm -polly-scheduling=dynamic
+            -mllvm -polly-scheduling-chunksize=1
+            -mllvm -polly-run-dce"
+          printf 'int probe(int a, int b) { return a * b + 1; }\n' > /tmp/polly-probe.c
+          # shellcheck disable=SC2086
+          "$NEUTRON_DIR/bin/clang" -target aarch64-linux-gnu -O2 $POLLY_FLAGS \
+            -c /tmp/polly-probe.c -o /tmp/polly-probe.o
+          echo "Polly flags OK"
+
+      - name: Save Neutron Clang
+        if: steps.neutron-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/neutron-clang
+          key: ${{ steps.neutron-cache.outputs.cache-primary-key }}
+
+      - name: Restore ccache
+        if: github.event.inputs.clean_ccache != 'true'
+        id: ccache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-${{ hashFiles('arch/arm64/configs/vendor/xiaomi/miatoll_defconfig', 'build.sh', 'Makefile') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-${{ hashFiles('arch/arm64/configs/vendor/xiaomi/miatoll_defconfig', 'build.sh', 'Makefile') }}-
+            ccache-${{ runner.os }}-${{ env.NEUTRON_TAG }}-
+
+      - name: Build bare kernel
+        id: build
+        run: |
+          set -o pipefail
+          chmod +x build.sh
+          ./build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Verify no KernelSU in config
+        run: |
+          set -euo pipefail
+          if grep -qE '^CONFIG_(KSU|KSU_SUSFS|KPM|NOMOUNT)=' out/.config; then
+            echo "::error::unexpected root config in out/.config"
+            grep -nE '^CONFIG_(KSU|KSU_SUSFS|KPM|NOMOUNT)' out/.config || true
+            exit 1
+          fi
+          test -f out/arch/arm64/boot/Image
+          echo "verified: no KSU/SUSFS/KPM config; Image built"
+
+      - name: Save ccache
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' && steps.ccache-restore.outputs.cache-primary-key != '' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
+
+      - name: Upload bare kernel zip
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Erabous-Bare-${{ env.ERABOUS_VER }}-miatoll
+          path: AnyKernel/Erabous-Kernel-*.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bare-build-logs-run${{ github.run_number }}
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Publish release
+        if: success() && env.SKIP_RELEASE != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          LABEL="$(printf '%s' "${RELEASE_LABEL:-}" | tr -c 'A-Za-z0-9._-' '-' | sed -e 's/^-*//' -e 's/-*$//')"
+          REL_TAG="${ERABOUS_VER}-bare${LABEL:+-$LABEL}"
+          REL_TITLE="Erabous Kernel ${ERABOUS_VER} (bare, no root)"
+          if [ "${PRERELEASE:-false}" = "true" ]; then IS_PRE=true; else IS_PRE=false; fi
+          if [ -n "$LABEL" ] || [ "$IS_PRE" = "true" ]; then IS_LATEST=false; else IS_LATEST=true; fi
+          SRC=$(ls -1 AnyKernel/Erabous-Kernel-*.zip | head -1)
+          OUT="$RUNNER_TEMP/Erabous-Kernel-${ERABOUS_VER}${LABEL:+-$LABEL}-miatoll-bare.zip"
+          cp "$SRC" "$OUT"
+          SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
+          printf '## Erabous Kernel %s (bare)\n\n- Kernel: Linux 4.14.357\n- Root/hiding: none\n- Zip: `%s`\n- SHA-256: `%s`\n' "${ERABOUS_VER}" "$(basename "$OUT")" "$SHA" > "$RUNNER_TEMP/NOTES.md"
+          if gh release view "${REL_TAG}" >/dev/null 2>&1; then
+            gh release upload "${REL_TAG}" "$OUT" --clobber
+            gh release edit "${REL_TAG}" --title "${REL_TITLE}" --notes-file "$RUNNER_TEMP/NOTES.md" --prerelease="${IS_PRE}" --latest="${IS_LATEST}"
+          else
+            gh release create "${REL_TAG}" "$OUT" --target "${{ github.sha }}" --title "${REL_TITLE}" --notes-file "$RUNNER_TEMP/NOTES.md" --prerelease="${IS_PRE}" --latest="${IS_LATEST}"
+          fi
