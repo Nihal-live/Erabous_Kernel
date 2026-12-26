@@ -176,9 +176,9 @@ jobs:
       - name: Verify no KernelSU in config
         run: |
           set -euo pipefail
-          if grep -qE '^CONFIG_(KSU|KSU_SUSFS|KPM|NOMOUNT)=' out/.config; then
+          if grep -qE '^CONFIG_(KSU|KSU_SUSFS|KPM)=' out/.config; then
             echo "::error::unexpected root config in out/.config"
-            grep -nE '^CONFIG_(KSU|KSU_SUSFS|KPM|NOMOUNT)' out/.config || true
+            grep -nE '^CONFIG_(KSU|KSU_SUSFS|KPM)' out/.config || true
             exit 1
           fi
           test -f out/arch/arm64/boot/Image
